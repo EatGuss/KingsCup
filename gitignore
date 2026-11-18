@@ -1,0 +1,18 @@
+# Godot 4
+.godot/
+/android/
+
+# Exports
+/build/
+*.exe
+*.pck
+*.zip
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
