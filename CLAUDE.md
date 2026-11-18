@@ -104,7 +104,7 @@ Public functions in `sim/` get a `##` doc comment saying what they do and what t
 Run matches headlessly — no window needed:
 
 ```
-godot --headless --script res://tests/run_matches.gd -- --seed 42 --matches 200
+godot_console --headless --script res://tests/run_matches.gd -- --seed 42 --matches 200
 ```
 
 The batch script prints: average goals, goals by matchup type, possession, Graced and Wretch
