@@ -1,4 +1,4 @@
-# Pitch Shift (working title) — repo conventions
+# King's Cup — repo conventions
 
 A medieval fantasy football manager for GitHub Game Off 2026 (theme: SHIFT).
 Goblins, orcs, trolls and elves play football while a thousand-pupilled Eye in the

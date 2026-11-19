@@ -1,0 +1,50 @@
+class_name BalanceData
+extends Resource
+## Global tunables. Defaults equal the starting values, so BalanceData.new() works without balance.tres.
+## Distances in metres, speeds in metres per tick, chances 0-1.
+
+@export_group("Movement")
+@export var player_speed_min: float = 1.0
+@export var player_speed_max: float = 2.0
+## Speed multiplier for whoever has the ball at their feet.
+@export var dribble_speed_factor: float = 0.7
+## How far team shape follows the ball, along and across the pitch.
+@export var shift_x: float = 0.5
+@export var shift_y: float = 0.3
+## Multiplier on shift_x/shift_y for keepers.
+@export var keeper_shift_factor: float = 0.2
+## How far the team in possession pushes up from its shifted slots.
+@export var possession_push: float = 6.0
+
+@export_group("Ball")
+@export var pass_speed: float = 5.0
+@export var pass_max_range: float = 35.0
+## Velocity multiplier per tick for a loose ball.
+@export var ball_friction: float = 0.85
+## How close to the ball's path a player must be to contest it.
+@export var control_radius: float = 1.5
+@export var contest_roll_min: float = 0.5
+@export var contest_roll_max: float = 1.0
+## Added to the intended receiver's contest roll.
+@export var receiver_bonus: float = 0.2
+
+@export_group("Duels and shots")
+@export var tackle_range: float = 2.0
+@export var tackle_base_chance: float = 0.2
+@export var shoot_range: float = 28.0
+@export var shot_on_target_base: float = 0.7
+@export var shot_beat_keeper_base: float = 1.0
+
+@export_group("Decisions")
+## Max random bonus added to each option's score.
+@export var decision_noise: float = 0.15
+@export var w_pass_progress: float = 1.0
+@export var w_pass_openness: float = 0.6
+@export var w_dribble_space: float = 0.6
+@export var w_shoot: float = 1.0
+## Distance at which a receiver counts as fully open.
+@export var openness_norm: float = 10.0
+## Distance from the pass lane at which it counts as fully clear.
+@export var lane_norm: float = 5.0
+## Distance to the nearest opponent at which a dribbler has full space.
+@export var dribble_space_norm: float = 10.0

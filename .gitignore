@@ -16,3 +16,6 @@ Thumbs.db
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json
+
+# Files Claude hands over for the claude.ai project (not part of the game)
+Claude outputs/
