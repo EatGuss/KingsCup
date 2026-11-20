@@ -15,10 +15,22 @@ extends Resource
 @export var keeper_shift_factor: float = 0.2
 ## How far the team in possession pushes up from its shifted slots.
 @export var possession_push: float = 6.0
+## How far ahead of the ball a forward runs (capped at the offside line).
+@export var run_depth: float = 30.0
+## Runs start once the ball reaches this attack-frame x, and last until possession is lost.
+@export var run_trigger_x: float = 35.0
+## Step size of the candidate points a player in possession checks when looking for space.
+@export var space_probe: float = 5.0
+## Metres from its own goal line that the back line won't drop below while the ball is further out.
+# shortcut: becomes a per-formation dial (defensive line height, design doc Formations section) when formations
+# move to data/formations/.
+@export var defensive_line_min: float = 12.0
 
 @export_group("Ball")
 @export var pass_speed: float = 5.0
 @export var pass_max_range: float = 35.0
+## Max distance ahead of a running teammate that a through ball is aimed, along his run.
+@export var through_ball_lead: float = 4.0
 ## Velocity multiplier per tick for a loose ball.
 @export var ball_friction: float = 0.85
 ## How close to the ball's path a player must be to contest it.
@@ -31,15 +43,20 @@ extends Resource
 @export_group("Duels and shots")
 @export var tackle_range: float = 2.0
 @export var tackle_base_chance: float = 0.2
+## Real seconds a beaten tackler must wait before trying again.
+@export var tackle_cooldown_seconds: float = 1.0
 @export var shoot_range: float = 28.0
-@export var shot_on_target_base: float = 0.7
-@export var shot_beat_keeper_base: float = 1.0
+## Shot quality is (1 - distance/shoot_range) * finishing/50; below this, shooting isn't considered.
+@export var shot_min_quality: float = 0.25
+@export var shot_on_target_base: float = 0.5
+@export var shot_beat_keeper_base: float = 0.7
 
 @export_group("Decisions")
 ## Max random bonus added to each option's score.
 @export var decision_noise: float = 0.15
-@export var w_pass_progress: float = 1.0
-@export var w_pass_openness: float = 0.6
+## Pass score = openness * (w_pass_retain + w_pass_progress * forward progress).
+@export var w_pass_retain: float = 0.4
+@export var w_pass_progress: float = 3.0
 @export var w_dribble_space: float = 0.6
 @export var w_shoot: float = 1.0
 ## Distance at which a receiver counts as fully open.

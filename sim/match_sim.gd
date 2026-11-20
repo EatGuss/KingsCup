@@ -14,6 +14,14 @@ const FORMATION_442: Array[Vector2] = [
 	Vector2(35, 10), Vector2(35, 26), Vector2(35, 42), Vector2(35, 58),
 	Vector2(50, 28), Vector2(50, 40),
 ]
+# shortcut: the two FWD slots are the runners; formation data will mark runners per slot.
+const FORWARD_SLOTS: Array[int] = [9, 10]
+# shortcut: the four DEF slots are the back line; formation data will mark back-line slots.
+const BACK_LINE_SLOTS: Array[int] = [1, 2, 3, 4]
+## Unit offsets (attack frame) checked around a spot when looking for space; scaled by space_probe.
+const SPACE_PROBES: Array[Vector2] = [
+	Vector2(0, 0), Vector2(0, 1), Vector2(0, -1), Vector2(1, 0), Vector2(1, 1), Vector2(1, -1),
+]
 # shortcut: bench parked in fixed spots just off the touchline; the view will own dugout placement.
 const BENCH_Y: float = -5.0
 const BENCH_X_START: float = 30.0
@@ -29,12 +37,17 @@ var ball: BallState = BallState.new()
 var last_decision: Dictionary = {}
 
 var _balance: BalanceData
+var _tackle_cooldown_ticks: int
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _events: Array[MatchEvent] = []
 var _on_pitch_ids: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
 var _first_kickoff_team: int = 0
 var _restart_tick: int = -1
 var _possession_team: int = -1
+## Runners of the possession team are running; set at run_trigger_x, cleared on loss of possession.
+var _runs_on: bool = false
+## Where the ball was last held; runs are measured from here so they don't chase a pass in flight.
+var _run_anchor: Vector2 = CENTRE
 var _held_since_tick: int = 0
 var _dribbler_id: int = -1
 var _chain: Array[int] = [0, 0]
@@ -52,6 +65,7 @@ var _release_tick: int = -1
 ## The KICKOFF event comes back from the first step().
 func _init(match_seed: int, balance: BalanceData) -> void:
 	_balance = balance
+	_tackle_cooldown_ticks = SimTime.seconds_to_ticks(balance.tackle_cooldown_seconds)
 	_rng.seed = match_seed
 	for team in 2:
 		for i in SQUAD_SIZE:
@@ -59,6 +73,8 @@ func _init(match_seed: int, balance: BalanceData) -> void:
 			if i < STARTERS:
 				p.on_pitch = true
 				p.is_keeper = i == 0
+				p.is_runner = i in FORWARD_SLOTS
+				p.is_back_line = i in BACK_LINE_SLOTS
 				p.home_position = FORMATION_442[i]
 			else:
 				var x := BENCH_X_START + (i - STARTERS) * BENCH_X_STEP
@@ -111,8 +127,9 @@ func _decide() -> void:
 	var goal_dist := h.position.distance_to(_goal_for(h.team))
 
 	var shoot := -INF
-	if goal_dist <= b.shoot_range:
-		shoot = b.w_shoot * (1.0 - goal_dist / b.shoot_range) * _attr_ratio(h, PlayerState.Attr.FINISHING) + _noise()
+	var quality := (1.0 - goal_dist / b.shoot_range) * _attr_ratio(h, PlayerState.Attr.FINISHING)
+	if quality >= b.shot_min_quality:
+		shoot = b.w_shoot * quality + _noise()
 	var dribble := -INF
 	if not h.is_keeper:
 		var space := _nearest_opponent_dist(h.team, h.position)
@@ -121,22 +138,33 @@ func _decide() -> void:
 	var pass_targets := {}
 	var best_pass := -INF
 	var pass_to := -1
+	var pass_aim := Vector2.ZERO
+	var pass_through := false
 	var pass_range := b.pass_max_range * _attr_ratio(h, PlayerState.Attr.VISION)
 	var h_x := _to_frame(h.team, h.position).x
 	for id: int in _on_pitch_ids[h.team]:
 		var t := players[id]
-		if id == h.id or h.position.distance_to(t.position) > pass_range:
+		if id == h.id:
 			continue
-		var progress := (_to_frame(t.team, t.position).x - h_x) / b.pass_max_range
-		var open_receiver := clampf(_nearest_opponent_dist(h.team, t.position) / b.openness_norm, 0.0, 1.0)
-		var open_lane := clampf(_lane_clearance(h.team, h.position, t.position) / b.lane_norm, 0.0, 1.0)
-		var s := b.w_pass_progress * progress \
-				+ b.w_pass_openness * open_receiver * open_lane * _attr_ratio(h, PlayerState.Attr.PASSING) \
-				+ _noise()
+		# Runners get a through ball: aimed ahead of them, along their run.
+		var lead := 0.0
+		if t.role == PlayerState.Role.MAKING_RUN:
+			lead = minf(b.through_ball_lead, t.position.distance_to(t.target))
+		var aim := t.position + t.position.direction_to(t.target) * lead
+		if h.position.distance_to(aim) > pass_range:
+			continue
+		var progress := maxf(_to_frame(t.team, aim).x - h_x, 0.0) / b.pass_max_range
+		var open_receiver := clampf(_nearest_opponent_dist(h.team, aim) / b.openness_norm, 0.0, 1.0)
+		var open_lane := clampf(_lane_clearance(h.team, _release_point(h, aim), aim) / b.lane_norm, 0.0, 1.0)
+		var open := open_receiver * open_lane * _attr_ratio(h, PlayerState.Attr.PASSING)
+		# Roughly P(complete) * (value of keeping the ball + ground gained).
+		var s := open * (b.w_pass_retain + b.w_pass_progress * progress) + _noise()
 		pass_targets[id] = s
 		if s > best_pass:
 			best_pass = s
 			pass_to = id
+			pass_aim = aim
+			pass_through = lead > 0.0
 
 	var choice := "hold"
 	var best := -INF
@@ -156,15 +184,17 @@ func _decide() -> void:
 
 	match choice:
 		"pass":
-			_pass(h, players[pass_to])
+			_pass(h, players[pass_to], pass_aim, pass_through)
 		"shoot":
 			_shoot(h, goal_dist)
 		"dribble":
 			_dribbler_id = h.id
 
 
-func _pass(h: PlayerState, t: PlayerState) -> void:
-	_emit(MatchEvent.Kind.PASS, h.id, {"to": t.id, "distance": h.position.distance_to(t.position)})
+## Releases the ball from `h` toward `aim` (the receiver's feet, or ahead of a runner for a through ball).
+## Offside is judged here at release, so `aim` may lie beyond the line.
+func _pass(h: PlayerState, t: PlayerState, aim: Vector2, through: bool) -> void:
+	_emit(MatchEvent.Kind.PASS, h.id, {"to": t.id, "distance": h.position.distance_to(aim), "through": through})
 	_passer_id = h.id
 	_pass_receiver_id = t.id
 	_pass_origin = h.position
@@ -172,8 +202,14 @@ func _pass(h: PlayerState, t: PlayerState) -> void:
 	_release_tick = tick
 	ball.holder_id = -1
 	ball.last_touch_team = h.team
-	ball.position = h.position
-	ball.velocity = h.position.direction_to(t.position) * _balance.pass_speed
+	ball.position = _release_point(h, aim)
+	ball.velocity = h.position.direction_to(aim) * _balance.pass_speed
+
+
+## Where a pass from `h` toward `aim` leaves the passer's control. Lanes and first-tick contests start here, so a
+## presser beside or behind the passer doesn't block every pass.
+func _release_point(h: PlayerState, aim: Vector2) -> Vector2:
+	return h.position + h.position.direction_to(aim) * _balance.control_radius
 
 
 func _shoot(h: PlayerState, dist: float) -> void:
@@ -200,24 +236,49 @@ func _move_players() -> void:
 		for t in 2:
 			var receiver_chases := t == ball.last_touch_team and _pass_receiver_id >= 0
 			chase_ids[t] = _pass_receiver_id if receiver_chases else _nearest(t, ball.position, false)
+	if _possession_team >= 0 and _to_frame(_possession_team, ball.position).x >= _balance.run_trigger_x:
+		_runs_on = true
+	if ball.holder_id >= 0:
+		_run_anchor = ball.position  # frozen while a pass is in flight
 	for t in 2:
 		for id: int in _on_pitch_ids[t]:
 			var p := players[id]
+			p.role = PlayerState.Role.SUPPORT
 			if id == _dribbler_id:
 				p.target = _goal_for(t)
 			elif id == press_id:
 				p.target = holder.position
+				p.role = PlayerState.Role.PRESS
 			elif id == chase_ids[t]:
 				p.target = ball.position
+				if t != ball.last_touch_team:
+					p.role = PlayerState.Role.PRESS
 			else:
-				p.target = _shape_target(p)
+				var spot := _shape_spot(p)
+				var max_x := PITCH_SIZE.x
+				# The back line holds its height while the ball is further out. Once the ball reaches the line,
+				# the plain shape spot takes over, and that is always goal-side of the ball.
+				if p.is_back_line and t != _possession_team:
+					var line := _balance.defensive_line_min
+					if _to_frame(t, ball.position).x > line:
+						spot.x = maxf(spot.x, line)
+				if _runs_on and p.is_runner and t == _possession_team:
+					# Run ahead of where the ball was last held, in its own lane, held at the offside line (or that
+					# point, if it's already past the line).
+					p.role = PlayerState.Role.MAKING_RUN
+					var anchor_x := _to_frame(t, _run_anchor).x
+					max_x = maxf(_offside_x(t), anchor_x)
+					spot.x = minf(anchor_x + _balance.run_depth, max_x)
+				if t == _possession_team and not p.is_keeper and id != ball.holder_id:
+					spot = _find_space(t, spot, max_x)
+				p.target = _to_frame(t, spot)
 			var before := p.position
 			p.position = p.position.move_toward(p.target, _move_speed(p))
 			p.velocity = p.position - before
 
 
-## Formation slot shifted towards the ball, pushed up when the team has possession, in world coordinates.
-func _shape_target(p: PlayerState) -> Vector2:
+## Formation slot shifted towards the ball, pushed up when the team has possession, in p's attack frame.
+func _shape_spot(p: PlayerState) -> Vector2:
 	var b := _balance
 	var k := b.keeper_shift_factor if p.is_keeper else 1.0
 	var ball_frame := _to_frame(p.team, ball.position)
@@ -226,7 +287,37 @@ func _shape_target(p: PlayerState) -> Vector2:
 	slot.y += (ball_frame.y - CENTRE.y) * b.shift_y * k
 	if p.team == _possession_team and not p.is_keeper:
 		slot.x += b.possession_push
-	return _to_frame(p.team, slot.clamp(Vector2.ZERO, PITCH_SIZE))
+	return slot.clamp(Vector2.ZERO, PITCH_SIZE)
+
+
+## The probe point around `spot` (attack frame) farthest from any opponent, x capped at `max_x` and clamped to
+## the pitch. Ties keep the earlier probe, so the spot itself wins ties.
+func _find_space(team: int, spot: Vector2, max_x: float) -> Vector2:
+	var best := spot
+	var best_d := -1.0
+	for offset: Vector2 in SPACE_PROBES:
+		var c := spot + offset * _balance.space_probe
+		c.x = minf(c.x, max_x)
+		c = c.clamp(Vector2.ZERO, PITCH_SIZE)
+		var d := _nearest_opponent_dist(team, _to_frame(team, c))
+		if d > best_d:
+			best_d = d
+			best = c
+	return best
+
+
+## Attack-frame x of the opponents' second-last on-pitch player (keeper included), as seen by `team`.
+func _offside_x(team: int) -> float:
+	var last := -INF
+	var second := -INF
+	for id: int in _on_pitch_ids[1 - team]:
+		var x := _to_frame(team, players[id].position).x
+		if x > last:
+			second = last
+			last = x
+		elif x > second:
+			second = x
+	return second
 
 
 ## Metres per tick for `p` this tick. The single place tilt will act on players.
@@ -242,17 +333,24 @@ func _resolve_tackle() -> void:
 	if _dribbler_id < 0 or ball.holder_id != _dribbler_id:
 		return
 	var h := players[_dribbler_id]
-	var tackler_id := _nearest(1 - h.team, h.position, true)
-	if tackler_id < 0:
-		return
-	var tk := players[tackler_id]
-	if tk.position.distance_to(h.position) > _balance.tackle_range:
+	# Nearest opponent in range who isn't still beaten. One holder, so at most one tackle per tick.
+	var tk: PlayerState = null
+	var best_d := _balance.tackle_range
+	for id: int in _on_pitch_ids[1 - h.team]:
+		var p := players[id]
+		var d := p.position.distance_to(h.position)
+		if tick >= p.tackle_ready_tick and d <= best_d:
+			best_d = d
+			tk = p
+	if tk == null:
 		return
 	var resist := (h.attr(PlayerState.Attr.STRENGTH) + h.attr(PlayerState.Attr.PACE)) / 2.0
 	var won := _rng.randf() < _balance.tackle_base_chance * tk.attr(PlayerState.Attr.TACKLING) / resist
 	_emit(MatchEvent.Kind.TACKLE, tk.id, {"won": won})
 	if won:
 		_give_ball(tk)
+	else:
+		tk.tackle_ready_tick = tick + _tackle_cooldown_ticks + 1
 
 
 ## Moves the ball one tick: glued to the holder, or rolling loose and contested.
@@ -324,6 +422,7 @@ func _give_ball(p: PlayerState) -> void:
 		_last_complete_passer = -1
 		_last_complete_receiver = -1
 		_possession_team = p.team
+		_runs_on = false
 	ball.holder_id = p.id
 	ball.last_touch_team = p.team
 	ball.position = p.position

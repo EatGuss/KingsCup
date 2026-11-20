@@ -23,16 +23,31 @@ func _init() -> void:
 		printerr("FAIL: could not load res://data/balance.tres")
 		quit(1)
 		return
+	var cooldown := SimTime.seconds_to_ticks(balance.tackle_cooldown_seconds)
 
 	var goals: Array[int] = [0, 0]
 	var possession: Array[int] = [0, 0]
+	var tackles: Array[int] = [0, 0]
+	var tackles_won: Array[int] = [0, 0]
 	var shots := 0
+	var shot_dist := 0.0
+	var passes := 0
+	var completes := 0
+	var on_target := 0
+	var through := 0
 	for m in matches:
-		var r := _run(seed_base + m, balance)
+		var r := _run(seed_base + m, balance, cooldown)
 		for t in 2:
 			goals[t] += r["score"][t]
 			possession[t] += r["possession"][t]
+			tackles[t] += r["tackles"][t]
+			tackles_won[t] += r["tackles_won"][t]
 		shots += r["shots"]
+		on_target += r["on_target"]
+		through += r["through"]
+		shot_dist += r["shot_dist"]
+		passes += r["passes"]
+		completes += r["completes"]
 
 	var n := float(maxi(matches, 1))
 	var held := float(maxi(possession[0] + possession[1], 1))
@@ -40,41 +55,95 @@ func _init() -> void:
 	print("avg goals: %.2f  (home %.2f, away %.2f)" % [(goals[0] + goals[1]) / n, goals[0] / n, goals[1] / n])
 	print("possession: home %.1f%%  away %.1f%%" % [100.0 * possession[0] / held, 100.0 * possession[1] / held])
 	print("shots per match: %.1f" % (shots / n))
+	print("shot accuracy: on target %.1f%%, goals per shot %.1f%%" % [
+		100.0 * on_target / maxi(shots, 1), 100.0 * (goals[0] + goals[1]) / maxi(shots, 1)])
+	print("avg shot distance: %.1f m" % (shot_dist / maxi(shots, 1)))
+	print("pass completion: %.1f%%  (%.1f passes per match, %.1f through balls)" % [
+		100.0 * completes / maxi(passes, 1), passes / n, through / n])
+	print("tackles per match: home %.1f attempted, %.1f won | away %.1f attempted, %.1f won" % [
+		tackles[0] / n, tackles_won[0] / n, tackles[1] / n, tackles_won[1] / n])
 
-	var first: int = _run(seed_base, balance)["hash"]
-	var second: int = _run(seed_base, balance)["hash"]
+	var first: int = _run(seed_base, balance, cooldown)["hash"]
+	var second: int = _run(seed_base, balance, cooldown)["hash"]
 	if first == second:
 		print("determinism: OK")
 	else:
 		_fail("seed %d produced two different matches" % seed_base)
 	if not _failed:
-		print("bench / on-pitch checks: OK")
+		print("bench / on-pitch / tackle / role / target checks: OK")
 	quit(1 if _failed else 0)
 
 
-func _run(match_seed: int, balance: BalanceData) -> Dictionary:
+func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 	var sim := MatchSim.new(match_seed, balance)
 	var bench := {}
 	for p in sim.players:
 		if not p.on_pitch:
 			bench[p.id] = p.position
 	var possession: Array[int] = [0, 0]
+	var tackles: Array[int] = [0, 0]
+	var tackles_won: Array[int] = [0, 0]
+	var failed_tackle_tick := {}
 	var shots := 0
+	var on_target := 0
+	var through := 0
+	var shot_dist := 0.0
+	var passes := 0
+	var completes := 0
 	var trace: Array = []
 	while not sim.is_finished():
+		var tacklers := {}
 		for e in sim.step():
 			trace.append_array([e.kind, e.tick, e.player_id])
-			if e.kind == MatchEvent.Kind.SHOT:
-				shots += 1
 			_check_ids(sim, e)
+			match e.kind:
+				MatchEvent.Kind.SHOT:
+					shots += 1
+					on_target += int(e.data["on_target"])
+					shot_dist += e.data["distance"]
+				MatchEvent.Kind.PASS:
+					passes += 1
+					through += int(e.data["through"])
+				MatchEvent.Kind.PASS_COMPLETE:
+					completes += 1
+				MatchEvent.Kind.TACKLE:
+					var team := sim.players[e.player_id].team
+					var won: bool = e.data["won"]
+					tackles[team] += 1
+					tackles_won[team] += int(won)
+					if tacklers.has(e.player_id):
+						_fail("seed %d tick %d: player %d tackled twice" % [match_seed, e.tick, e.player_id])
+					tacklers[e.player_id] = true
+					if failed_tackle_tick.has(e.player_id) and e.tick - failed_tackle_tick[e.player_id] <= cooldown:
+						_fail("seed %d tick %d: player %d tackled during cooldown" % [match_seed, e.tick, e.player_id])
+					if not won:
+						failed_tackle_tick[e.player_id] = e.tick
 		if sim.ball.holder_id >= 0:
 			possession[sim.players[sim.ball.holder_id].team] += 1
 		for id: int in bench:
 			if sim.players[id].position != bench[id]:
 				_fail("seed %d tick %d: bench player %d moved" % [match_seed, sim.tick, id])
+		for p in sim.players:
+			if p.role == PlayerState.Role.MAKING_RUN and not (p.on_pitch and p.is_runner):
+				_fail("seed %d tick %d: player %d is MAKING_RUN but not a runner" % [match_seed, sim.tick, p.id])
+			var t := p.target
+			if p.on_pitch and (t.x < 0.0 or t.x > MatchSim.PITCH_SIZE.x or t.y < 0.0 or t.y > MatchSim.PITCH_SIZE.y):
+				_fail("seed %d tick %d: player %d target %s is off the pitch" % [match_seed, sim.tick, p.id, t])
 	for p in sim.players:
 		trace.append(p.position)
-	return {"score": sim.score, "possession": possession, "shots": shots, "hash": trace.hash()}
+	return {
+		"score": sim.score,
+		"possession": possession,
+		"tackles": tackles,
+		"tackles_won": tackles_won,
+		"shots": shots,
+		"on_target": on_target,
+		"through": through,
+		"shot_dist": shot_dist,
+		"passes": passes,
+		"completes": completes,
+		"hash": trace.hash(),
+	}
 
 
 func _check_ids(sim: MatchSim, e: MatchEvent) -> void:
