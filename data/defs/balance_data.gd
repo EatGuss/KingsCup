@@ -64,9 +64,14 @@ extends Resource
 @export_group("Decisions")
 ## Max random bonus added to each option's score.
 @export var decision_noise: float = 0.15
-## Pass score = openness * (w_pass_retain + w_pass_progress * forward progress).
+## Pass score = openness * (w_pass_retain * pressure + w_pass_progress * forward progress).
 @export var w_pass_retain: float = 0.4
 @export var w_pass_progress: float = 3.0
+## Holder pressure = clamp(1 - nearest opponent distance / pressure_radius, 0, 1); an unpressed holder gets no
+## retention bonus for passing.
+@export var pressure_radius: float = 5.0
+## Metres. Forward progress below this counts as 0 in the pass score, so token forward passes don't beat a carry.
+@export var pass_min_progress: float = 5.0
 @export var w_dribble_space: float = 0.6
 @export var w_shoot: float = 1.0
 ## Distance at which a receiver counts as fully open.

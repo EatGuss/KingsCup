@@ -118,6 +118,12 @@ func possession_team() -> int:
 	return _possession_team
 
 
+## Completed passes in a row by `team` in its current possession; reset when the other team gains the ball and at
+## kickoffs. Read-only.
+func pass_chain(team: int) -> int:
+	return _chain[team]
+
+
 ## +1 if `team` attacks towards x = 105 this half, -1 if towards x = 0.
 func attack_dir(team: int) -> float:
 	var first_half := 1.0 if team == 0 else -1.0
@@ -149,6 +155,8 @@ func _decide() -> void:
 	var pass_through := false
 	var pass_range := b.pass_max_range * _attr_ratio(h, PlayerState.Attr.VISION)
 	var h_x := _to_frame(h.team, h.position).x
+	# Keeping the ball is only worth something when an opponent is close.
+	var pressure := clampf(1.0 - _nearest_opponent_dist(h.team, h.position) / b.pressure_radius, 0.0, 1.0)
 	for id: int in _on_pitch_ids[h.team]:
 		var t := players[id]
 		if id == h.id:
@@ -160,12 +168,13 @@ func _decide() -> void:
 		var aim := t.position + t.position.direction_to(t.target) * lead
 		if h.position.distance_to(aim) > pass_range:
 			continue
-		var progress := maxf(_to_frame(t.team, aim).x - h_x, 0.0) / b.pass_max_range
+		var fwd := _to_frame(t.team, aim).x - h_x
+		var progress := fwd / b.pass_max_range if fwd >= b.pass_min_progress else 0.0
 		var open_receiver := clampf(_nearest_opponent_dist(h.team, aim) / b.openness_norm, 0.0, 1.0)
 		var open_lane := clampf(_lane_clearance(h.team, _release_point(h, aim), aim) / b.lane_norm, 0.0, 1.0)
 		var open := open_receiver * open_lane * _attr_ratio(h, PlayerState.Attr.PASSING)
-		# Roughly P(complete) * (value of keeping the ball + ground gained).
-		var s := open * (b.w_pass_retain + b.w_pass_progress * progress) + _noise()
+		# Roughly P(complete) * (value of keeping the ball under pressure + ground gained).
+		var s := open * (b.w_pass_retain * pressure + b.w_pass_progress * progress) + _noise()
 		pass_targets[id] = s
 		pass_aims[id] = aim
 		if s > best_pass:

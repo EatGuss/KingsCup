@@ -36,6 +36,8 @@ func _init() -> void:
 	var on_target := 0
 	var through := 0
 	var release_intercepts := 0
+	var forward_to_forward := 0
+	var longest_chain := 0
 	for m in matches:
 		var r := _run(seed_base + m, balance, cooldown)
 		for t in 2:
@@ -50,6 +52,8 @@ func _init() -> void:
 		passes += r["passes"]
 		completes += r["completes"]
 		release_intercepts += r["release_intercepts"]
+		forward_to_forward += r["forward_to_forward"]
+		longest_chain = maxi(longest_chain, r["longest_chain"])
 
 	var n := float(maxi(matches, 1))
 	var held := float(maxi(possession[0] + possession[1], 1))
@@ -63,6 +67,8 @@ func _init() -> void:
 	print("pass completion: %.1f%%  (%.1f passes per match, %.1f through balls)" % [
 		100.0 * completes / maxi(passes, 1), passes / n, through / n])
 	print("intercepted on release tick: %.1f%%" % (100.0 * release_intercepts / maxi(passes, 1)))
+	print("forward-to-forward passes: %.1f%%" % (100.0 * forward_to_forward / maxi(passes, 1)))
+	print("longest pass chain: %d (completed passes by one team in one possession)" % longest_chain)
 	print("tackles per match: home %.1f attempted, %.1f won | away %.1f attempted, %.1f won" % [
 		tackles[0] / n, tackles_won[0] / n, tackles[1] / n, tackles_won[1] / n])
 
@@ -94,6 +100,8 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 	var passes := 0
 	var completes := 0
 	var release_intercepts := 0
+	var forward_to_forward := 0
+	var longest_chain := 0
 	var trace: Array = []
 	while not sim.is_finished():
 		var tacklers := {}
@@ -121,6 +129,7 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 					passes += 1
 					passed = true
 					through += int(e.data["through"])
+					forward_to_forward += int(sim.players[e.player_id].is_runner and sim.players[e.data["to"]].is_runner)
 				MatchEvent.Kind.PASS_COMPLETE:
 					completes += 1
 				MatchEvent.Kind.TACKLE:
@@ -135,6 +144,7 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 						_fail("seed %d tick %d: player %d tackled during cooldown" % [match_seed, e.tick, e.player_id])
 					if not won:
 						failed_tackle_tick[e.player_id] = e.tick
+		longest_chain = maxi(longest_chain, maxi(sim.pass_chain(0), sim.pass_chain(1)))
 		if controlling >= 0:
 			if not sim.last_decision.is_empty() and sim.last_decision["holder"] == controlling:
 				_fail("seed %d tick %d: player %d decided during his first touch" % [match_seed, sim.tick - 1, controlling])
@@ -167,6 +177,8 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 		"passes": passes,
 		"completes": completes,
 		"release_intercepts": release_intercepts,
+		"forward_to_forward": forward_to_forward,
+		"longest_chain": longest_chain,
 		"hash": trace.hash(),
 	}
 
