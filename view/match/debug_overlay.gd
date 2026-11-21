@@ -1,6 +1,7 @@
 extends Node2D
-## F1 debug overlay, drawn over the parent MatchView: each player's target and role, the offside line of the team
-## in possession, the defending back line, the pass aim in flight, and the holder's scored options this tick.
+## F1 debug overlay, drawn over the parent MatchView: each player's target and role, a ring on a holder still taking
+## his first touch, the offside line of the team in possession, the defending back line, the pass aim in flight with
+## its error, and the holder's scored options this tick.
 ## Reads sim state only.
 
 const ROLE_LETTERS: Array[String] = ["S", "P", "R"]  # indexed by PlayerState.Role
@@ -10,6 +11,8 @@ const BACK_LINE_COLOR: Color = Color(1.0, 0.55, 0.1, 0.9)
 const AIM_COLOR: Color = Color(1.0, 1.0, 1.0, 0.9)
 const CHOSEN_COLOR: Color = Color(0.3, 1.0, 0.3)
 const OPTION_COLOR: Color = Color(0.7, 0.7, 0.7, 0.8)
+const CONTROL_COLOR: Color = Color(0.3, 0.9, 1.0, 0.9)
+const ERROR_COLOR: Color = Color(1.0, 0.25, 0.25, 0.9)
 
 @onready var _view: MatchView = get_parent() as MatchView
 
@@ -32,6 +35,8 @@ func _draw() -> void:
 		var at := _view.player_screen(p.id)
 		draw_line(at, _view.to_screen(p.target), Color(MatchView.TEAM_COLORS[p.team], 0.5))
 		draw_string(font, at + Vector2(4.0, -4.0), ROLE_LETTERS[p.role], HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE)
+		if p.id == sim.ball.holder_id and sim.tick < p.controlling_until_tick:
+			draw_arc(at, MatchView.PLAYER_RADIUS + 3.0, 0.0, TAU, 16, CONTROL_COLOR)  # first touch, can't decide yet
 
 	var team := sim.possession_team()
 	if team >= 0:
@@ -52,6 +57,7 @@ func _draw() -> void:
 		var aim := _view.to_screen(sim.ball.aim)
 		draw_line(_view.ball_screen(), aim, AIM_COLOR)
 		draw_arc(aim, 2.0, 0.0, TAU, 12, AIM_COLOR)
+		draw_line(_view.to_screen(sim.ball.intended_aim), aim, ERROR_COLOR)  # pass error
 
 	var d := sim.last_decision
 	if d.is_empty():

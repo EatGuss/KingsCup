@@ -33,6 +33,14 @@ extends Resource
 @export var through_ball_lead: float = 4.0
 ## Share of pass_speed a pass keeps when it reaches its aim and becomes a loose ball.
 @export var pass_arrive_factor: float = 0.3
+## Radians. Pass error = rand(-1, 1) * pass_error_max * (1 - passing/100) * clamp(distance/pass_max_range,
+## pass_error_min_factor, 1), times pressure_error_mult if an opponent is within tackle_range of the passer.
+@export var pass_error_max: float = 0.55
+## Share of the distance term a short pass still gets, so even short passes can stray.
+@export var pass_error_min_factor: float = 0.25
+@export var pressure_error_mult: float = 2.0
+## Ticks a player who gains control (pass received, interception, loose ball) holds it in place before deciding.
+@export var first_touch_ticks: int = 1
 ## Velocity multiplier per tick for a loose ball.
 @export var ball_friction: float = 0.85
 ## How close to the ball's path a player must be to contest it.

@@ -126,8 +126,8 @@ func attack_dir(team: int) -> float:
 
 func _decide() -> void:
 	_dribbler_id = -1
-	if ball.holder_id < 0:
-		return
+	if ball.holder_id < 0 or tick < players[ball.holder_id].controlling_until_tick:
+		return  # nobody on the ball, or the holder is still taking his first touch
 	var b := _balance
 	var h := players[ball.holder_id]
 	var goal_dist := h.position.distance_to(_goal_for(h.team))
@@ -205,10 +205,19 @@ func _decide() -> void:
 			_dribbler_id = h.id
 
 
-## Releases the ball from `h` toward `aim` (the receiver's feet, or ahead of a runner for a through ball).
+## Releases the ball from `h` toward `aim` (the receiver's feet, or ahead of a runner for a through ball), rotated
+## about the passer by a pass error that grows with distance and pressure and shrinks with passing.
 ## Offside is judged here at release, so `aim` may lie beyond the line.
 func _pass(h: PlayerState, t: PlayerState, aim: Vector2, through: bool) -> void:
-	_emit(MatchEvent.Kind.PASS, h.id, {"to": t.id, "distance": h.position.distance_to(aim), "through": through})
+	var b := _balance
+	var dist := h.position.distance_to(aim)
+	var err := _rng.randf_range(-1.0, 1.0) * b.pass_error_max \
+			* (1.0 - h.attr(PlayerState.Attr.PASSING) / 100.0) \
+			* clampf(dist / b.pass_max_range, b.pass_error_min_factor, 1.0)
+	if _nearest_opponent_dist(h.team, h.position) <= b.tackle_range:
+		err *= b.pressure_error_mult
+	var actual := h.position + (aim - h.position).rotated(err)
+	_emit(MatchEvent.Kind.PASS, h.id, {"to": t.id, "distance": dist, "through": through, "error": err})
 	_passer_id = h.id
 	_pass_receiver_id = t.id
 	_pass_origin = h.position
@@ -216,9 +225,10 @@ func _pass(h: PlayerState, t: PlayerState, aim: Vector2, through: bool) -> void:
 	_release_tick = tick
 	ball.holder_id = -1
 	ball.last_touch_team = h.team
-	ball.position = _release_point(h, aim)
-	ball.velocity = h.position.direction_to(aim) * _balance.pass_speed
-	ball.aim = aim
+	ball.position = _release_point(h, actual)
+	ball.velocity = h.position.direction_to(actual) * b.pass_speed
+	ball.aim = actual
+	ball.intended_aim = aim
 	ball.in_flight = true
 
 
@@ -265,9 +275,14 @@ func _move_players() -> void:
 			elif id == press_id:
 				p.target = holder.position
 				p.role = PlayerState.Role.PRESS
+			elif id == ball.holder_id and tick < p.controlling_until_tick:
+				p.target = p.position  # first touch: holds the ball in place
 			elif id == chase_ids[t]:
-				# The intended receiver meets a pass at its aim; everyone else goes for the ball.
-				p.target = ball.aim if ball.in_flight and id == _pass_receiver_id else ball.position
+				# The intended receiver runs to where he expects the pass (its intended aim), so a misplaced pass
+				# becomes a contest; once it has arrived or is loose, everyone goes for the ball. Clamped because a
+				# misplaced pass near a touchline can be released just outside the pitch.
+				var chase := ball.intended_aim if ball.in_flight and id == _pass_receiver_id else ball.position
+				p.target = chase.clamp(Vector2.ZERO, PITCH_SIZE)
 				if t != ball.last_touch_team:
 					p.role = PlayerState.Role.PRESS
 			else:
@@ -348,9 +363,10 @@ func _move_speed(p: PlayerState) -> float:
 
 
 func _resolve_tackle() -> void:
-	if _dribbler_id < 0 or ball.holder_id != _dribbler_id:
+	# Runs after _decide(), so a holder who released the ball this tick is already gone. Keepers have it in hands.
+	if ball.holder_id < 0 or players[ball.holder_id].is_keeper:
 		return
-	var h := players[_dribbler_id]
+	var h := players[ball.holder_id]
 	# Nearest opponent in range who isn't still beaten. One holder, so at most one tackle per tick.
 	var tk: PlayerState = null
 	var best_d := _balance.tackle_range
@@ -394,11 +410,15 @@ func _update_ball() -> void:
 
 	var winner: PlayerState = null
 	var best := -INF
+	var release := tick == _release_tick
 	for t in 2:
 		for id: int in _on_pitch_ids[t]:
-			if id == _passer_id and tick == _release_tick:
+			if id == _passer_id and release:
 				continue
 			var p := players[id]
+			# On the release tick, an opponent beside or behind the release point can't reach the ball (1b rule).
+			if release and t != ball.last_touch_team and not _ahead_of_release(p.position, from, ball.position):
+				continue
 			var closest := Geometry2D.get_closest_point_to_segment(p.position, from, ball.position)
 			if p.position.distance_to(closest) > _balance.control_radius:
 				continue
@@ -434,6 +454,7 @@ func _win_loose_ball(p: PlayerState) -> void:
 			"ticks_held": _pass_ticks_held,
 		}
 	_give_ball(p)
+	p.controlling_until_tick += _balance.first_touch_ticks
 	if kind == MatchEvent.Kind.PASS_COMPLETE:
 		_chain[p.team] += 1
 		_last_complete_passer = passer
@@ -456,6 +477,7 @@ func _give_ball(p: PlayerState) -> void:
 	ball.velocity = p.velocity
 	ball.in_flight = false
 	_held_since_tick = tick
+	p.controlling_until_tick = tick + 1  # no first touch: decides next tick (_win_loose_ball adds one)
 	_passer_id = -1
 	_pass_receiver_id = -1
 
@@ -520,12 +542,20 @@ func _nearest_opponent_dist(team: int, pos: Vector2) -> float:
 	return INF if id < 0 else players[id].position.distance_to(pos)
 
 
+## Distance from the pass lane `from` (release point) -> `to` to the nearest opponent who can contest it. Opponents
+## beside or behind the release point are ignored, matching the release-tick contest in _update_ball().
 func _lane_clearance(team: int, from: Vector2, to: Vector2) -> float:
 	var best := INF
 	for id: int in _on_pitch_ids[1 - team]:
 		var q := players[id].position
-		best = minf(best, q.distance_to(Geometry2D.get_closest_point_to_segment(q, from, to)))
+		if _ahead_of_release(q, from, to):
+			best = minf(best, q.distance_to(Geometry2D.get_closest_point_to_segment(q, from, to)))
 	return best
+
+
+## True if `q` projects ahead of the release point `from` along the pass toward `to` (t > 0 on the segment).
+func _ahead_of_release(q: Vector2, from: Vector2, to: Vector2) -> bool:
+	return (q - from).dot(to - from) > 0.0
 
 
 func _most_advanced(team: int) -> int:

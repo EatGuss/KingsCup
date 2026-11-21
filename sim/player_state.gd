@@ -27,6 +27,9 @@ var target: Vector2 = Vector2.ZERO
 var home_position: Vector2 = Vector2.ZERO
 ## First tick this player may attempt a tackle again after being beaten.
 var tackle_ready_tick: int = 0
+## First tick this player may decide again after gaining the ball; he's controlling it (first touch) while
+## tick < this. Read-only for views and the overlay.
+var controlling_until_tick: int = 0
 ## Base attribute values (1-100), indexed by Attr. Read them through attr().
 var base_attrs: PackedInt32Array = PackedInt32Array()
 

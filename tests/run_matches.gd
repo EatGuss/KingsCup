@@ -35,6 +35,7 @@ func _init() -> void:
 	var completes := 0
 	var on_target := 0
 	var through := 0
+	var release_intercepts := 0
 	for m in matches:
 		var r := _run(seed_base + m, balance, cooldown)
 		for t in 2:
@@ -48,6 +49,7 @@ func _init() -> void:
 		shot_dist += r["shot_dist"]
 		passes += r["passes"]
 		completes += r["completes"]
+		release_intercepts += r["release_intercepts"]
 
 	var n := float(maxi(matches, 1))
 	var held := float(maxi(possession[0] + possession[1], 1))
@@ -60,6 +62,7 @@ func _init() -> void:
 	print("avg shot distance: %.1f m" % (shot_dist / maxi(shots, 1)))
 	print("pass completion: %.1f%%  (%.1f passes per match, %.1f through balls)" % [
 		100.0 * completes / maxi(passes, 1), passes / n, through / n])
+	print("intercepted on release tick: %.1f%%" % (100.0 * release_intercepts / maxi(passes, 1)))
 	print("tackles per match: home %.1f attempted, %.1f won | away %.1f attempted, %.1f won" % [
 		tackles[0] / n, tackles_won[0] / n, tackles[1] / n, tackles_won[1] / n])
 
@@ -70,7 +73,7 @@ func _init() -> void:
 	else:
 		_fail("seed %d produced two different matches" % seed_base)
 	if not _failed:
-		print("bench / on-pitch / tackle / role / target / flight checks: OK")
+		print("bench / on-pitch / tackle / role / target / flight / first-touch checks: OK")
 	quit(1 if _failed else 0)
 
 
@@ -90,19 +93,33 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 	var shot_dist := 0.0
 	var passes := 0
 	var completes := 0
+	var release_intercepts := 0
 	var trace: Array = []
 	while not sim.is_finished():
 		var tacklers := {}
+		# First touch: a holder still controlling the ball must neither decide nor move this tick.
+		var controlling := -1
+		var held_at := Vector2.ZERO
+		if sim.ball.holder_id >= 0 and sim.tick < sim.players[sim.ball.holder_id].controlling_until_tick:
+			controlling = sim.ball.holder_id
+			held_at = sim.players[controlling].position
+		var kickoff := false
+		var passed := false
 		for e in sim.step():
 			trace.append_array([e.kind, e.tick, e.player_id])
 			_check_ids(sim, e)
 			match e.kind:
+				MatchEvent.Kind.KICKOFF:
+					kickoff = true
+				MatchEvent.Kind.INTERCEPT:
+					release_intercepts += int(passed)  # one contest per tick, so this is this tick's pass
 				MatchEvent.Kind.SHOT:
 					shots += 1
 					on_target += int(e.data["on_target"])
 					shot_dist += e.data["distance"]
 				MatchEvent.Kind.PASS:
 					passes += 1
+					passed = true
 					through += int(e.data["through"])
 				MatchEvent.Kind.PASS_COMPLETE:
 					completes += 1
@@ -118,6 +135,11 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 						_fail("seed %d tick %d: player %d tackled during cooldown" % [match_seed, e.tick, e.player_id])
 					if not won:
 						failed_tackle_tick[e.player_id] = e.tick
+		if controlling >= 0:
+			if not sim.last_decision.is_empty() and sim.last_decision["holder"] == controlling:
+				_fail("seed %d tick %d: player %d decided during his first touch" % [match_seed, sim.tick - 1, controlling])
+			if not kickoff and sim.players[controlling].position != held_at:
+				_fail("seed %d tick %d: player %d moved during his first touch" % [match_seed, sim.tick - 1, controlling])
 		if sim.ball.holder_id >= 0:
 			possession[sim.players[sim.ball.holder_id].team] += 1
 			if sim.ball.in_flight:
@@ -144,6 +166,7 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 		"shot_dist": shot_dist,
 		"passes": passes,
 		"completes": completes,
+		"release_intercepts": release_intercepts,
 		"hash": trace.hash(),
 	}
 
