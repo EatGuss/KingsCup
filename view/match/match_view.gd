@@ -1,0 +1,154 @@
+class_name MatchView
+extends Node2D
+## Plays a MatchSim on screen with circles, interpolating between ticks. Reads sim state only; never writes it.
+## Keys (Input Map): Space pause, N step one tick while paused, 1/2/3 = 1x/2x/4x, R restart with seed + 1.
+## The DebugOverlay child toggles itself with F1.
+
+const DEFAULT_SEED: int = 42
+const TICK_LENGTH: float = 1.0 / SimTime.TICK_RATE
+## After a long frame hitch, skip ahead instead of running a burst of ticks.
+const MAX_TICKS_PER_FRAME: int = 8
+const SPEED_ACTIONS: Dictionary = {"speed_1x": 1, "speed_2x": 2, "speed_4x": 4}
+const PX_PER_M: float = 5.0
+# Placeholder look until sprites exist: sizes in pixels, pitch markings in metres.
+const PLAYER_RADIUS: float = 4.0
+const BALL_RADIUS: float = 1.5
+const CENTRE_CIRCLE_RADIUS: float = 9.15
+const BOX_SIZE: Vector2 = Vector2(16.5, 40.32)
+const SIX_YARD_SIZE: Vector2 = Vector2(5.5, 18.32)
+const GOAL_SIZE: Vector2 = Vector2(2.0, 7.32)
+const GRASS_COLOR: Color = Color("2f6b34")
+const LINE_COLOR: Color = Color(1.0, 1.0, 1.0, 0.8)
+const TEAM_COLORS: Array[Color] = [Color("d94a3d"), Color("3d6fd9")]
+const KEEPER_COLORS: Array[Color] = [Color("f2b33d"), Color("3dd9c4")]
+
+var sim: MatchSim
+var match_seed: int = DEFAULT_SEED
+
+var _balance: BalanceData
+var _speed: int = 1
+var _paused: bool = false
+var _acc: float = 0.0
+var _alpha: float = 1.0
+var _origin: Vector2
+# Positions at the previous and current tick, indexed by player id (sim.players index == id, never reordered).
+var _prev: PackedVector2Array
+var _curr: PackedVector2Array
+var _prev_ball: Vector2
+var _curr_ball: Vector2
+
+@onready var _hud: Label = $HUD/Label
+
+
+func _ready() -> void:
+	_balance = load("res://data/balance.tres") as BalanceData
+	_origin = (get_viewport_rect().size - MatchSim.PITCH_SIZE * PX_PER_M) / 2.0
+	_start(DEFAULT_SEED)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("toggle_pause"):
+		_paused = not _paused
+		if not _paused:
+			_acc = TICK_LENGTH  # paused frames show the current tick; resume from it without jumping back
+	elif event.is_action_pressed("step_tick"):
+		if _paused and not sim.is_finished():
+			_advance()
+	elif event.is_action_pressed("restart_match"):
+		_start(match_seed + 1)
+	else:
+		for action: String in SPEED_ACTIONS:
+			if event.is_action_pressed(action):
+				_speed = SPEED_ACTIONS[action]
+
+
+func _process(delta: float) -> void:
+	if not _paused:
+		_acc += delta * _speed
+		var ticks := 0
+		while _acc >= TICK_LENGTH and ticks < MAX_TICKS_PER_FRAME and not sim.is_finished():
+			_acc -= TICK_LENGTH
+			_advance()
+			ticks += 1
+		if _acc >= TICK_LENGTH:  # capped or at full time: drop the leftover
+			_acc = 0.0
+	_alpha = 1.0 if _paused or sim.is_finished() else _acc / TICK_LENGTH
+	var minute := int(sim.tick * SimTime.MATCH_SECONDS_PER_TICK / 60.0)
+	var state := "FT" if sim.is_finished() else ("paused" if _paused else "%dx" % _speed)
+	_hud.text = "%d - %d   %d'   seed %d   %s" % [sim.score[0], sim.score[1], minute, match_seed, state]
+	queue_redraw()
+
+
+## Pitch metres to this node's pixels.
+func to_screen(m: Vector2) -> Vector2:
+	return _origin + m * PX_PER_M
+
+
+## Interpolated on-screen position of player `id`.
+func player_screen(id: int) -> Vector2:
+	return to_screen(_prev[id].lerp(_curr[id], _alpha))
+
+
+## Interpolated on-screen position of the ball.
+func ball_screen() -> Vector2:
+	return to_screen(_prev_ball.lerp(_curr_ball, _alpha))
+
+
+func _start(new_seed: int) -> void:
+	match_seed = new_seed
+	sim = MatchSim.new(new_seed, _balance)
+	_acc = 0.0
+	_snapshot()
+	_prev = _curr
+	_prev_ball = _curr_ball
+	print("--- seed %d ---" % new_seed)
+
+
+func _advance() -> void:
+	var events := sim.step()
+	_prev = _curr
+	_prev_ball = _curr_ball
+	_snapshot()
+	for e in events:
+		# shortcut: stand-in event feed in the output panel; the bottom panel's feed will replace it.
+		print("t%d %s #%d %s" % [e.tick, MatchEvent.Kind.keys()[e.kind], e.player_id, e.data])
+		if e.kind == MatchEvent.Kind.KICKOFF or e.kind == MatchEvent.Kind.HALFTIME:
+			_prev = _curr  # players teleport to their kickoff spots: snap, don't slide
+			_prev_ball = _curr_ball
+
+
+func _snapshot() -> void:
+	var positions := PackedVector2Array()
+	for p in sim.players:
+		positions.append(p.position)
+	_curr = positions
+	_curr_ball = sim.ball.position
+
+
+func _draw() -> void:
+	var pitch := MatchSim.PITCH_SIZE
+	draw_rect(Rect2(to_screen(Vector2.ZERO), pitch * PX_PER_M), GRASS_COLOR)
+	draw_rect(Rect2(to_screen(Vector2.ZERO), pitch * PX_PER_M), LINE_COLOR, false)
+	draw_line(to_screen(Vector2(MatchSim.CENTRE.x, 0.0)), to_screen(Vector2(MatchSim.CENTRE.x, pitch.y)), LINE_COLOR)
+	draw_arc(to_screen(MatchSim.CENTRE), CENTRE_CIRCLE_RADIUS * PX_PER_M, 0.0, TAU, 48, LINE_COLOR)
+	for end: float in [0.0, pitch.x]:
+		var inward := 1.0 if end == 0.0 else -1.0
+		_draw_box(end, inward, BOX_SIZE)
+		_draw_box(end, inward, SIX_YARD_SIZE)
+		_draw_box(end, -inward, GOAL_SIZE)  # the goal sits behind the line
+
+	for p in sim.players:
+		if not p.on_pitch:
+			continue
+		var at := player_screen(p.id)
+		draw_circle(at, PLAYER_RADIUS, KEEPER_COLORS[p.team] if p.is_keeper else TEAM_COLORS[p.team])
+		if p.id == sim.ball.holder_id:
+			draw_arc(at, PLAYER_RADIUS + 1.0, 0.0, TAU, 16, Color.WHITE)
+	draw_circle(ball_screen(), BALL_RADIUS, Color.WHITE)
+
+
+## A box centred on the goal at goal-line x `end`, `size.x` deep in direction `dir` and `size.y` wide.
+func _draw_box(end: float, dir: float, size: Vector2) -> void:
+	var corner := Vector2(end, MatchSim.CENTRE.y - size.y / 2.0)
+	var box := Rect2(to_screen(corner), Vector2(dir * size.x, size.y) * PX_PER_M).abs()
+	draw_rect(box, LINE_COLOR, false)

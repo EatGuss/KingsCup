@@ -31,6 +31,8 @@ extends Resource
 @export var pass_max_range: float = 35.0
 ## Max distance ahead of a running teammate that a through ball is aimed, along his run.
 @export var through_ball_lead: float = 4.0
+## Share of pass_speed a pass keeps when it reaches its aim and becomes a loose ball.
+@export var pass_arrive_factor: float = 0.3
 ## Velocity multiplier per tick for a loose ball.
 @export var ball_friction: float = 0.85
 ## How close to the ball's path a player must be to contest it.

@@ -33,7 +33,8 @@ var score: Array[int] = [0, 0]
 var players: Array[PlayerState] = []
 var ball: BallState = BallState.new()
 ## The holder's options this tick, for the debug overlay. Read-only; {} when nobody holds the ball.
-## Keys: holder, choice, pass_targets {id: score}, plus shoot and dribble when they were options.
+## Keys: holder, choice, pass_targets {id: score}, pass_aims {id: Vector2 aim, through-ball lead included},
+## pass_to (the chosen pass's receiver, -1 unless choice is "pass"), plus shoot and dribble when they were options.
 var last_decision: Dictionary = {}
 
 var _balance: BalanceData
@@ -112,6 +113,11 @@ func is_finished() -> bool:
 	return tick >= SimTime.TICKS_PER_MATCH
 
 
+## The team in possession: whoever last gained the ball, kept while it's loose (a pass in flight, a rebound). Read-only.
+func possession_team() -> int:
+	return _possession_team
+
+
 ## +1 if `team` attacks towards x = 105 this half, -1 if towards x = 0.
 func attack_dir(team: int) -> float:
 	var first_half := 1.0 if team == 0 else -1.0
@@ -136,6 +142,7 @@ func _decide() -> void:
 		dribble = b.w_dribble_space * clampf(space / b.dribble_space_norm, 0.0, 1.0) + _noise()
 
 	var pass_targets := {}
+	var pass_aims := {}
 	var best_pass := -INF
 	var pass_to := -1
 	var pass_aim := Vector2.ZERO
@@ -160,6 +167,7 @@ func _decide() -> void:
 		# Roughly P(complete) * (value of keeping the ball + ground gained).
 		var s := open * (b.w_pass_retain + b.w_pass_progress * progress) + _noise()
 		pass_targets[id] = s
+		pass_aims[id] = aim
 		if s > best_pass:
 			best_pass = s
 			pass_to = id
@@ -176,7 +184,13 @@ func _decide() -> void:
 		best = shoot
 	if dribble > best:
 		choice = "dribble"
-	last_decision = {"holder": h.id, "choice": choice, "pass_targets": pass_targets}
+	last_decision = {
+		"holder": h.id,
+		"choice": choice,
+		"pass_targets": pass_targets,
+		"pass_aims": pass_aims,
+		"pass_to": pass_to if choice == "pass" else -1,
+	}
 	if shoot > -INF:
 		last_decision["shoot"] = shoot
 	if dribble > -INF:
@@ -204,6 +218,8 @@ func _pass(h: PlayerState, t: PlayerState, aim: Vector2, through: bool) -> void:
 	ball.last_touch_team = h.team
 	ball.position = _release_point(h, aim)
 	ball.velocity = h.position.direction_to(aim) * _balance.pass_speed
+	ball.aim = aim
+	ball.in_flight = true
 
 
 ## Where a pass from `h` toward `aim` leaves the passer's control. Lanes and first-tick contests start here, so a
@@ -250,7 +266,8 @@ func _move_players() -> void:
 				p.target = holder.position
 				p.role = PlayerState.Role.PRESS
 			elif id == chase_ids[t]:
-				p.target = ball.position
+				# The intended receiver meets a pass at its aim; everyone else goes for the ball.
+				p.target = ball.aim if ball.in_flight and id == _pass_receiver_id else ball.position
 				if t != ball.last_touch_team:
 					p.role = PlayerState.Role.PRESS
 			else:
@@ -267,7 +284,7 @@ func _move_players() -> void:
 					# point, if it's already past the line).
 					p.role = PlayerState.Role.MAKING_RUN
 					var anchor_x := _to_frame(t, _run_anchor).x
-					max_x = maxf(_offside_x(t), anchor_x)
+					max_x = maxf(offside_x(t), anchor_x)
 					spot.x = minf(anchor_x + _balance.run_depth, max_x)
 				if t == _possession_team and not p.is_keeper and id != ball.holder_id:
 					spot = _find_space(t, spot, max_x)
@@ -306,8 +323,9 @@ func _find_space(team: int, spot: Vector2, max_x: float) -> Vector2:
 	return best
 
 
-## Attack-frame x of the opponents' second-last on-pitch player (keeper included), as seen by `team`.
-func _offside_x(team: int) -> float:
+## Attack-frame x (own goal at x = 0) of the offside line `team` attacks against: the opponents' second-last
+## on-pitch player, keeper included. Read-only; uses current positions.
+func offside_x(team: int) -> float:
 	var last := -INF
 	var second := -INF
 	for id: int in _on_pitch_ids[1 - team]:
@@ -362,8 +380,17 @@ func _update_ball() -> void:
 		ball.velocity = h.velocity
 		return
 	var from := ball.position
-	ball.position += ball.velocity
-	ball.velocity *= _balance.ball_friction
+	if ball.in_flight:
+		# A pass flies straight at pass_speed, then dies at its aim and rolls on as a loose ball.
+		if from.distance_to(ball.aim) <= _balance.pass_speed:
+			ball.position = ball.aim
+			ball.velocity *= _balance.pass_arrive_factor
+			ball.in_flight = false
+		else:
+			ball.position += ball.velocity
+	else:
+		ball.position += ball.velocity
+		ball.velocity *= _balance.ball_friction
 
 	var winner: PlayerState = null
 	var best := -INF
@@ -427,6 +454,7 @@ func _give_ball(p: PlayerState) -> void:
 	ball.last_touch_team = p.team
 	ball.position = p.position
 	ball.velocity = p.velocity
+	ball.in_flight = false
 	_held_since_tick = tick
 	_passer_id = -1
 	_pass_receiver_id = -1

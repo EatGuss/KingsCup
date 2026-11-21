@@ -1,0 +1,72 @@
+extends Node2D
+## F1 debug overlay, drawn over the parent MatchView: each player's target and role, the offside line of the team
+## in possession, the defending back line, the pass aim in flight, and the holder's scored options this tick.
+## Reads sim state only.
+
+const ROLE_LETTERS: Array[String] = ["S", "P", "R"]  # indexed by PlayerState.Role
+const FONT_SIZE: int = 8
+const OFFSIDE_COLOR: Color = Color(1.0, 0.9, 0.2, 0.9)
+const BACK_LINE_COLOR: Color = Color(1.0, 0.55, 0.1, 0.9)
+const AIM_COLOR: Color = Color(1.0, 1.0, 1.0, 0.9)
+const CHOSEN_COLOR: Color = Color(0.3, 1.0, 0.3)
+const OPTION_COLOR: Color = Color(0.7, 0.7, 0.7, 0.8)
+
+@onready var _view: MatchView = get_parent() as MatchView
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("toggle_debug"):
+		visible = not visible
+
+
+func _process(_delta: float) -> void:
+	queue_redraw()
+
+
+func _draw() -> void:
+	var sim := _view.sim
+	var font := ThemeDB.fallback_font
+	for p in sim.players:
+		if not p.on_pitch:
+			continue
+		var at := _view.player_screen(p.id)
+		draw_line(at, _view.to_screen(p.target), Color(MatchView.TEAM_COLORS[p.team], 0.5))
+		draw_string(font, at + Vector2(4.0, -4.0), ROLE_LETTERS[p.role], HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE)
+
+	var team := sim.possession_team()
+	if team >= 0:
+		var x := sim.offside_x(team)
+		if sim.attack_dir(team) < 0.0:
+			x = MatchSim.PITCH_SIZE.x - x  # attack frame back to world
+		draw_dashed_line(_view.to_screen(Vector2(x, 0.0)), _view.to_screen(Vector2(x, MatchSim.PITCH_SIZE.y)),
+				OFFSIDE_COLOR, -1.0, 4.0)
+		var line: Array[Vector2] = []
+		for p in sim.players:
+			if p.on_pitch and p.team != team and p.is_back_line:
+				line.append(_view.player_screen(p.id))
+		line.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.y < b.y)
+		if line.size() >= 2:
+			draw_polyline(PackedVector2Array(line), BACK_LINE_COLOR)
+
+	if sim.ball.in_flight:
+		var aim := _view.to_screen(sim.ball.aim)
+		draw_line(_view.ball_screen(), aim, AIM_COLOR)
+		draw_arc(aim, 2.0, 0.0, TAU, 12, AIM_COLOR)
+
+	var d := sim.last_decision
+	if d.is_empty():
+		return
+	var from := _view.player_screen(d["holder"])
+	var scores: Dictionary = d["pass_targets"]
+	var aims: Dictionary = d["pass_aims"]
+	for id: int in scores:
+		var color := CHOSEN_COLOR if id == d["pass_to"] else OPTION_COLOR
+		var aim := _view.to_screen(aims[id])
+		draw_line(from, aim, color)
+		draw_string(font, aim + Vector2(3.0, 8.0), "%.2f" % scores[id], HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, color)
+	var y := -8.0
+	for option: String in ["shoot", "dribble"]:
+		var text := "%s %.2f" % [option, d[option]] if d.has(option) else option + " -"
+		var color := CHOSEN_COLOR if d["choice"] == option else OPTION_COLOR
+		draw_string(font, from + Vector2(6.0, y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, color)
+		y -= FONT_SIZE

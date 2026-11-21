@@ -70,7 +70,7 @@ func _init() -> void:
 	else:
 		_fail("seed %d produced two different matches" % seed_base)
 	if not _failed:
-		print("bench / on-pitch / tackle / role / target checks: OK")
+		print("bench / on-pitch / tackle / role / target / flight checks: OK")
 	quit(1 if _failed else 0)
 
 
@@ -120,6 +120,8 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 						failed_tackle_tick[e.player_id] = e.tick
 		if sim.ball.holder_id >= 0:
 			possession[sim.players[sim.ball.holder_id].team] += 1
+			if sim.ball.in_flight:
+				_fail("seed %d tick %d: ball held by %d while in flight" % [match_seed, sim.tick, sim.ball.holder_id])
 		for id: int in bench:
 			if sim.players[id].position != bench[id]:
 				_fail("seed %d tick %d: bench player %d moved" % [match_seed, sim.tick, id])
