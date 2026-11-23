@@ -29,8 +29,9 @@ func _init() -> void:
 	var is_int := base.get(param) is int
 
 	print("sweep %s  seed %d  %d matches per value" % [param, seed_base, matches])
-	print("%-12s %7s %7s %11s %11s %16s %6s %8s %6s %8s" % [
-		"value", "goals", "shots", "goals/shot", "completion", "tackles won/team", "fouls", "yellows", "reds", "wretches"])
+	print("%-12s %7s %7s %11s %11s %16s %6s %8s %6s %8s %8s %8s" % [
+		"value", "goals", "shots", "goals/shot", "completion", "tackles won/team", "fouls", "yellows", "reds", "wretches",
+		"redeemed", "redeem%"])
 	for text in values:
 		var balance := base.duplicate() as BalanceData
 		balance.set(param, text.to_int() if is_int else text.to_float())
@@ -43,6 +44,7 @@ func _init() -> void:
 		var yellows := 0
 		var reds := 0
 		var wretches := 0
+		var redeemed := 0
 		for m in matches:
 			var sim := MatchSim.new(seed_base + m, balance)
 			while not sim.is_finished():
@@ -63,9 +65,12 @@ func _init() -> void:
 							reds += int(e.data["color"] == "red")
 						MatchEvent.Kind.WRETCHED:
 							wretches += 1
+						MatchEvent.Kind.REDEEMED:
+							redeemed += 1
 			goals += sim.score[0] + sim.score[1]
 		var n := float(maxi(matches, 1))
-		print("%-12s %7.2f %7.1f %10.1f%% %10.1f%% %16.1f %6.1f %8.2f %6.2f %8.2f" % [
+		print("%-12s %7.2f %7.1f %10.1f%% %10.1f%% %16.1f %6.1f %8.2f %6.2f %8.2f %8.2f %7.0f%%" % [
 			text, goals / n, shots / n, 100.0 * goals / maxi(shots, 1), 100.0 * completes / maxi(passes, 1),
-			tackles_won / n / 2.0, fouls / n, yellows / n, reds / n, wretches / n])
+			tackles_won / n / 2.0, fouls / n, yellows / n, reds / n, wretches / n, redeemed / n,
+			100.0 * redeemed / maxi(wretches, 1)])
 	quit()

@@ -1,0 +1,16 @@
+[gd_scene format=3 uid="uid://dq15f2pq7y33f"]
+
+[ext_resource type="Script" uid="uid://jam055snj07j" path="res://view/match/match_view.gd" id="1_g8o6v"]
+[ext_resource type="Script" uid="uid://cd65lw0oljkoh" path="res://view/match/debug_overlay.gd" id="2_sf05g"]
+
+[node name="MatchView" type="Node2D" unique_id=732084392]
+script = ExtResource("1_g8o6v")
+
+[node name="DebugOverlay" type="Node2D" parent="." unique_id=1664797855]
+script = ExtResource("2_sf05g")
+
+[node name="HUD" type="CanvasLayer" parent="." unique_id=2043135884]
+
+[node name="Label" type="Label" parent="HUD" unique_id=2103720769]
+offset_right = 40.0
+offset_bottom = 23.0

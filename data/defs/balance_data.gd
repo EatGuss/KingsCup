@@ -103,15 +103,15 @@ extends Resource
 ## Any pass of at least long_ball_min metres, to the passer.
 @export var favour_long_ball: float = -2.0
 @export var long_ball_min: float = 30.0
-## Pass intercepted (to the passer) or ball tackled away (to the holder).
-@export var favour_lost_ball: float = -6.0
-@export var favour_foul: float = -5.0
-@export var favour_yellow: float = -10.0
+## Pass intercepted (to the passer) or ball tackled away (to the holder). Doesn't apply to Wretches.
+@export var favour_lost_ball: float = -4.0
+@export var favour_foul: float = -10.0
+@export var favour_yellow: float = -15.0
 ## Every favour_drift_seconds, each on-pitch player's favour moves this much toward 50.
 @export var favour_drift_amount: float = 1.0
 @export var favour_drift_seconds: float = 30.0
 ## At or below this favour a player becomes a Wretch; at or above redeem_threshold a Wretch returns to normal.
 @export var wretch_threshold: float = 15.0
-@export var redeem_threshold: float = 40.0
+@export var redeem_threshold: float = 30.0
 ## A Wretch's attributes are his base values times this.
 @export var wretch_attr_mult: float = 0.6

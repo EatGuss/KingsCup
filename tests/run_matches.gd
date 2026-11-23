@@ -52,8 +52,10 @@ func _init() -> void:
 	var eye: Array[float] = [0.0, 0.0]
 	var gained := PackedFloat64Array()  # [team * sources + source], summed over matches
 	var lost := PackedFloat64Array()
+	var skipped := PackedFloat64Array()
 	gained.resize(2 * sources)
 	lost.resize(2 * sources)
+	skipped.resize(2 * sources)
 	for m in matches:
 		var r := _run(seed_base + m, balance, cooldown)
 		for t in 2:
@@ -68,6 +70,7 @@ func _init() -> void:
 			for s in sources:
 				gained[t * sources + s] += r["gained"][t][s]
 				lost[t * sources + s] += r["lost"][t][s]
+				skipped[t * sources + s] += r["skipped"][t][s]
 		shots += r["shots"]
 		on_target += r["on_target"]
 		through += r["through"]
@@ -100,21 +103,25 @@ func _init() -> void:
 	print("tackles per match: home %.1f attempted, %.1f won | away %.1f attempted, %.1f won" % [
 		tackles[0] / n, tackles_won[0] / n, tackles[1] / n, tackles_won[1] / n])
 	print("fouls per match: %.2f  yellows %.2f  reds %.2f" % [fouls / n, yellows / n, reds / n])
-	print("wretches per match: %.2f  redemptions %.2f" % [wretches / n, redemptions / n])
+	print("wretches per match: %.2f  redemptions %.2f (%.0f%% of Wretches)" % [
+		wretches / n, redemptions / n, 100.0 * redemptions / maxi(wretches, 1)])
 	print("favour at full time (on-pitch): home avg %.1f, min %.1f (lowest %.1f) | away avg %.1f, min %.1f (lowest %.1f)"
 			% [ft_avg[0] / n, ft_min[0] / n, ft_lowest[0], ft_avg[1] / n, ft_min[1] / n, ft_lowest[1]])
 	print("eye standing (avg on-pitch team favour over the match): home %.1f  away %.1f" % [eye[0] / n, eye[1] / n])
-	print("favour per match by source (gained / lost):")
-	print("  %-12s %16s %16s" % ["", "home", "away"])
-	var totals: Array[float] = [0.0, 0.0, 0.0, 0.0]
+	print("favour per match by source (gained / lost / skipped for Wretches):")
+	print("  %-12s %25s %25s" % ["", "home", "away"])
+	const ROW := "  %-12s %+7.1f / %6.1f / %6.1f  %+7.1f / %6.1f / %6.1f"
+	var totals: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 	for s in sources:
 		var row := []
 		for t in 2:
-			row.append_array([gained[t * sources + s] / n, lost[t * sources + s] / n])
-			totals[2 * t] += gained[t * sources + s] / n
-			totals[2 * t + 1] += lost[t * sources + s] / n
-		print("  %-12s %+7.1f / %6.1f  %+7.1f / %6.1f" % ([MatchSim.FavourSource.keys()[s].to_lower()] + row))
-	print("  %-12s %+7.1f / %6.1f  %+7.1f / %6.1f" % (["total"] + totals))
+			var i := t * sources + s
+			row.append_array([gained[i] / n, lost[i] / n, skipped[i] / n])
+			totals[3 * t] += gained[i] / n
+			totals[3 * t + 1] += lost[i] / n
+			totals[3 * t + 2] += skipped[i] / n
+		print(ROW % ([MatchSim.FavourSource.keys()[s].to_lower()] + row))
+	print(ROW % (["total"] + totals))
 
 	var first: int = _run(seed_base, balance, cooldown)["hash"]
 	var second: int = _run(seed_base, balance, cooldown)["hash"]
@@ -292,6 +299,7 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 		"eye": eye,
 		"gained": sim.favour_gained,
 		"lost": sim.favour_lost,
+		"skipped": sim.favour_skipped,
 		"hash": trace.hash(),
 	}
 

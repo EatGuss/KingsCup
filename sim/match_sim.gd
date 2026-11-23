@@ -47,6 +47,8 @@ var last_decision: Dictionary = {}
 ## (negative). Read-only.
 var favour_gained: Array[PackedFloat64Array] = []
 var favour_lost: Array[PackedFloat64Array] = []
+## Favour that would have applied but didn't (lost ball while a Wretch), indexed like favour_lost. Read-only.
+var favour_skipped: Array[PackedFloat64Array] = []
 
 var _balance: BalanceData
 var _tackle_cooldown_ticks: int
@@ -86,6 +88,7 @@ func _init(match_seed: int, balance: BalanceData) -> void:
 	zeros.resize(FavourSource.size())
 	favour_gained = [zeros.duplicate(), zeros.duplicate()]
 	favour_lost = [zeros.duplicate(), zeros.duplicate()]
+	favour_skipped = [zeros.duplicate(), zeros.duplicate()]
 	_rng.seed = match_seed
 	for team in 2:
 		for i in SQUAD_SIZE:
@@ -584,6 +587,9 @@ func _kickoff(team: int) -> void:
 ## Changes `p`'s favour by `amount` (clamped to 0-100), tallies what actually changed under `source`, and turns him
 ## into a Wretch, or back, when he crosses a threshold.
 func _add_favour(p: PlayerState, amount: float, source: FavourSource) -> void:
+	if p.is_wretch and source == FavourSource.LOST_BALL:
+		favour_skipped[p.team][source] += amount  # the Eye only watches whether a Wretch redeems
+		return
 	var before := p.favour
 	p.favour = clampf(before + amount, 0.0, 100.0)
 	var applied := p.favour - before
