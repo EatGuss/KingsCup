@@ -3,7 +3,8 @@
 /android/
 
 # Exports
-/build/
+build/*
+!build/.gdignore
 *.exe
 *.pck
 *.zip
@@ -18,4 +19,5 @@ Thumbs.db
 !.vscode/extensions.json
 
 # Files Claude hands over for the claude.ai project (not part of the game)
-Claude outputs/
+Claude outputs/*
+!Claude outputs/.gdignore
