@@ -6,8 +6,10 @@ extends Resource
 @export_group("Movement")
 @export var player_speed_min: float = 1.0
 @export var player_speed_max: float = 2.0
-## Speed multiplier for whoever has the ball at their feet.
+## Speed multiplier for whoever has the ball at their feet: dribble_speed_factor when fully pressed,
+## carry_speed_factor with nobody within pressure_radius, blended by pressure in between.
 @export var dribble_speed_factor: float = 0.7
+@export var carry_speed_factor: float = 0.9
 ## How far team shape follows the ball, along and across the pitch.
 @export var shift_x: float = 0.5
 @export var shift_y: float = 0.3
@@ -28,7 +30,10 @@ extends Resource
 
 @export_group("Ball")
 @export var pass_speed: float = 5.0
+@export var shot_speed: float = 8.0
 @export var pass_max_range: float = 35.0
+## Max distance of a throw-in.
+@export var throw_range: float = 20.0
 ## Max distance ahead of a running teammate that a through ball is aimed, along his run.
 @export var through_ball_lead: float = 4.0
 ## Share of pass_speed a pass keeps when it reaches its aim and becomes a loose ball.
@@ -64,6 +69,18 @@ extends Resource
 @export var shot_min_quality: float = 0.25
 @export var shot_on_target_base: float = 0.5
 @export var shot_beat_keeper_base: float = 0.7
+
+@export_group("Restarts")
+## Real seconds the ball stays in the net after a goal before it goes back to the centre.
+@export var goal_pause_seconds: float = 3.0
+## Real seconds between the taker reaching the ball and play restarting.
+@export var restart_pause_seconds: float = 1.0
+## How far from the ball the defending side's outfield players stand at a restart (throw_in_distance for a
+## throw-in).
+@export var restart_distance: float = 9.15
+@export var throw_in_distance: float = 2.0
+## Real seconds a restart taker with no legal option holds the ball before he may play on normally.
+@export var set_piece_hold_seconds: float = 2.0
 
 @export_group("Decisions")
 ## Max random bonus added to each option's score.

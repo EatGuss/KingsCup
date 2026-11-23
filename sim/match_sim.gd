@@ -28,14 +28,25 @@ const BENCH_X_START: float = 30.0
 const BENCH_X_STEP: float = 3.0
 ## Attack-frame x where the final third starts.
 const FINAL_THIRD_X: float = 70.0
+const GOAL_HALF_WIDTH: float = 3.66
+const SIX_YARD_DEPTH: float = 5.5
+## Cosmetic: how far past the goal line a shot's flight ends, and how wide of the post a miss crosses it.
+const SHOT_PAST_LINE: float = 1.0
+const SHOT_MISS_WIDE: float = 1.0
 
 ## What changed a player's favour. Indexes favour_gained and favour_lost.
 enum FavourSource {
 	SHORT_PASS, QUICK_PASS, FINAL_THIRD, ASSIST, GOAL, GOAL_MOVE, LONG_BALL, LOST_BALL, FOUL, YELLOW, CLEAN_TACKLE,
 	INTERCEPTION, DRIFT,
 }
+enum RestartKind { NONE, KICKOFF, THROW_IN, GOAL_KICK, CORNER, FREE_KICK }
 
 var tick: int = 0
+## True while play is stopped: through a goal's pause, and from a stoppage until its restart is taken. Nobody decides,
+## tackles or contests the ball; the clock runs. Read-only.
+var dead_ball: bool = false
+## The restart play is waiting for while dead_ball (KICKOFF through a goal's pause), else NONE. Read-only.
+var restart_kind: RestartKind = RestartKind.NONE
 var score: Array[int] = [0, 0]
 ## Every player in the match, starters and bench. Index == id; built once and never reordered.
 var players: Array[PlayerState] = []
@@ -61,6 +72,9 @@ var _favour_drift_ticks: int
 var _wretch_drift_ticks: int
 var _retarget_ticks: int
 var _tilt_lag_ticks: int
+var _goal_pause_ticks: int
+var _restart_pause_ticks: int
+var _set_piece_hold_ticks: int
 ## Pupils locked on each team; the rest are wandering.
 var _pupils: Array[int] = [0, 0]
 var _tilt_target: int = 0
@@ -70,7 +84,21 @@ var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _events: Array[MatchEvent] = []
 var _on_pitch_ids: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
 var _first_kickoff_team: int = 0
-var _restart_tick: int = -1
+# The pending restart while dead_ball: who takes it, where, and when.
+var _restart_team: int = -1
+var _restart_spot: Vector2 = CENTRE
+var _restart_taker: int = -1
+## Tick the ball goes to _restart_spot (after a goal's pause); -1 once it's there.
+var _place_tick: int = -1
+## Tick play goes live; -1 until the taker reaches the ball.
+var _live_tick: int = -1
+## The taker of the restart just taken, and its kind, while he still has the ball; set-piece limits apply to him.
+var _taker_id: int = -1
+var _taker_kind: RestartKind = RestartKind.NONE
+# The shot in flight, if any; its outcome was rolled at release.
+var _shooter_id: int = -1
+var _shot_goal: bool = false
+var _shot_on_target: bool = false
 var _possession_team: int = -1
 ## Runners of the possession team are running; set at run_trigger_x, cleared on loss of possession.
 var _runs_on: bool = false
@@ -99,6 +127,9 @@ func _init(match_seed: int, balance: BalanceData) -> void:
 	_wretch_drift_ticks = SimTime.seconds_to_ticks(balance.wretch_drift_seconds)
 	_retarget_ticks = maxi(1, SimTime.seconds_to_ticks(balance.pupil_retarget_seconds))
 	_tilt_lag_ticks = maxi(1, SimTime.seconds_to_ticks(balance.tilt_lag_seconds))
+	_goal_pause_ticks = SimTime.seconds_to_ticks(balance.goal_pause_seconds)
+	_restart_pause_ticks = SimTime.seconds_to_ticks(balance.restart_pause_seconds)
+	_set_piece_hold_ticks = SimTime.seconds_to_ticks(balance.set_piece_hold_seconds)
 	var zeros := PackedFloat64Array()
 	zeros.resize(FavourSource.size())
 	favour_gained = [zeros.duplicate(), zeros.duplicate()]
@@ -123,7 +154,8 @@ func _init(match_seed: int, balance: BalanceData) -> void:
 
 
 ## Advances exactly one tick and returns the events from it.
-## Kickoff ticks are frozen: players are placed and nobody acts until the next tick.
+## While dead_ball nobody decides, tackles or contests the ball; players walk to their restart spots and the clock runs.
+## A restart going live hands the taker the ball at the start of the tick, and he plays it that tick.
 func step() -> Array[MatchEvent]:
 	assert(not is_finished(), "step() called after full time")
 	last_decision = {}
@@ -135,12 +167,17 @@ func step() -> Array[MatchEvent]:
 	if tick % SimTime.HALFTIME_TICK % _retarget_ticks == 0:  # each half's kickoff, then every retarget interval
 		_retarget_pupils()
 	tilt = move_toward(tilt, _tilt_target, _tilt_rate)
-	if tick != _restart_tick:
+	if dead_ball:
+		_update_restart()
+	if not dead_ball:
 		_decide()
-	if tick != _restart_tick:  # a goal inside _decide() restarts play mid-tick
-		_move_players()
+	_move_players()
+	if not dead_ball:
 		_resolve_tackle()
+	if not dead_ball:  # a foul stops play
 		_update_ball()
+	if dead_ball and _place_tick < 0 and _live_tick < 0 and players[_restart_taker].position == _restart_spot:
+		_live_tick = tick + _restart_pause_ticks  # the taker is on the ball: play restarts restart_pause_seconds on
 	if tick == SimTime.TICKS_PER_MATCH - 1:
 		_emit(MatchEvent.Kind.FULL_TIME)
 	tick += 1
@@ -154,13 +191,14 @@ func is_finished() -> bool:
 	return tick >= SimTime.TICKS_PER_MATCH
 
 
-## The team in possession: whoever last gained the ball, kept while it's loose (a pass in flight, a rebound). Read-only.
+## The team in possession: whoever last gained the ball, kept while it's loose (a pass in flight, a rebound); at a
+## stoppage, the restarting team. Read-only.
 func possession_team() -> int:
 	return _possession_team
 
 
 ## Completed passes in a row by `team` in its current possession; reset when the other team gains the ball and at
-## kickoffs. Read-only.
+## every restart. Read-only.
 func pass_chain(team: int) -> int:
 	return _chain[team]
 
@@ -190,13 +228,16 @@ func _decide() -> void:
 	var b := _balance
 	var h := players[ball.holder_id]
 	var goal_dist := h.position.distance_to(_goal_for(h.team))
+	# Set pieces: a throw-in or corner can only be passed, a free kick passed or shot.
+	var set_piece := _set_piece_kind(h)
+	var pass_only := set_piece == RestartKind.THROW_IN or set_piece == RestartKind.CORNER
 
 	var shoot := -INF
 	var quality := (1.0 - goal_dist / b.shoot_range) * _attr_ratio(h, PlayerState.Attr.FINISHING)
-	if quality >= b.shot_min_quality:
+	if quality >= b.shot_min_quality and not pass_only:
 		shoot = b.w_shoot * quality + _noise()
 	var dribble := -INF
-	if not h.is_keeper:
+	if not h.is_keeper and not pass_only and set_piece != RestartKind.FREE_KICK:
 		var space := _nearest_opponent_dist(h.team, h.position)
 		dribble = b.w_dribble_space * clampf(space / b.dribble_space_norm, 0.0, 1.0) + _noise()
 
@@ -207,9 +248,11 @@ func _decide() -> void:
 	var pass_aim := Vector2.ZERO
 	var pass_through := false
 	var pass_range := b.pass_max_range * _attr_ratio(h, PlayerState.Attr.VISION)
+	if set_piece == RestartKind.THROW_IN:
+		pass_range = b.throw_range
 	var h_x := _to_frame(h.team, h.position).x
 	# Keeping the ball is only worth something when an opponent is close.
-	var pressure := clampf(1.0 - _nearest_opponent_dist(h.team, h.position) / b.pressure_radius, 0.0, 1.0)
+	var pressure := _pressure(h)
 	for id: int in _on_pitch_ids[h.team]:
 		var t := players[id]
 		if id == h.id:
@@ -302,12 +345,42 @@ func _release_point(h: PlayerState, aim: Vector2) -> Vector2:
 	return h.position + h.position.direction_to(aim) * _balance.control_radius
 
 
+## Rolls the outcome now and sends the ball on its way at shot_speed: into the net, to the keeper, or wide of the
+## post. _end_shot() settles it on arrival.
 func _shoot(h: PlayerState, dist: float) -> void:
 	var b := _balance
 	var on_target := _rng.randf() < b.shot_on_target_base * _attr_ratio(h, PlayerState.Attr.FINISHING)
 	var goal := on_target and _rng.randf() < b.shot_beat_keeper_base * (1.0 - dist / b.shoot_range)
 	_emit(MatchEvent.Kind.SHOT, h.id, {"goal": goal, "on_target": on_target, "distance": dist})
-	if goal:
+	_shooter_id = h.id
+	_shot_goal = goal
+	_shot_on_target = on_target
+	var aim := _keeper_of(1 - h.team).position
+	if goal or not on_target:
+		# Where it crosses the goal line (between the posts, or just wide on the shooter's side), then a metre on.
+		var f := _to_frame(h.team, h.position)
+		var y := clampf(f.y, CENTRE.y - GOAL_HALF_WIDTH, CENTRE.y + GOAL_HALF_WIDTH)
+		if not on_target:
+			y = CENTRE.y + (GOAL_HALF_WIDTH + SHOT_MISS_WIDE) * (1.0 if f.y >= CENTRE.y else -1.0)
+		var cross := _to_frame(h.team, Vector2(PITCH_SIZE.x, y))
+		aim = cross + h.position.direction_to(cross) * SHOT_PAST_LINE
+	ball.holder_id = -1
+	ball.last_touch_team = h.team
+	ball.position = h.position
+	ball.velocity = h.position.direction_to(aim) * b.shot_speed
+	ball.aim = aim
+	ball.intended_aim = aim
+	ball.in_flight = true
+
+
+## The shot in flight has arrived, or crossed a line: a goal, the keeper's ball, or (off target) a goal kick.
+## `from` is where the ball was at the start of the tick.
+func _end_shot(from: Vector2) -> void:
+	var h := players[_shooter_id]
+	_shooter_id = -1
+	ball.in_flight = false
+	if _shot_goal:
+		var b := _balance
 		var assist := _last_complete_passer if _last_complete_receiver == h.id else -1
 		var chain := _chain[h.team]
 		_emit(MatchEvent.Kind.GOAL, h.id, {"chain": chain, "assist_id": assist})
@@ -317,9 +390,12 @@ func _shoot(h: PlayerState, dist: float) -> void:
 			_add_favour(h, b.favour_goal_move, FavourSource.GOAL_MOVE)
 		if assist >= 0:
 			_add_favour(players[assist], b.favour_assist, FavourSource.ASSIST)
-		_kickoff(1 - h.team)
-	else:
+		var team := 1 - h.team
+		_begin_restart(RestartKind.KICKOFF, team, CENTRE, _most_advanced(team), tick + _goal_pause_ticks)
+	elif _shot_on_target:
 		_give_ball(_keeper_of(1 - h.team))
+	else:
+		_ball_out(from)
 
 
 func _move_players() -> void:
@@ -328,7 +404,7 @@ func _move_players() -> void:
 	var chase_ids: Array[int] = [-1, -1]
 	if holder:
 		press_id = _nearest(1 - holder.team, holder.position, false)
-	else:
+	elif not dead_ball:
 		for t in 2:
 			var receiver_chases := t == ball.last_touch_team and _pass_receiver_id >= 0
 			chase_ids[t] = _pass_receiver_id if receiver_chases else _nearest(t, ball.position, false)
@@ -336,17 +412,22 @@ func _move_players() -> void:
 		_runs_on = true
 	if ball.holder_id >= 0:
 		_run_anchor = ball.position  # frozen while a pass is in flight
+	var keep_off := _balance.throw_in_distance if restart_kind == RestartKind.THROW_IN else _balance.restart_distance
 	for t in 2:
 		for id: int in _on_pitch_ids[t]:
 			var p := players[id]
 			p.role = PlayerState.Role.SUPPORT
-			if id == _dribbler_id:
+			if dead_ball and id == _restart_taker:
+				p.target = _restart_spot
+			elif dead_ball and restart_kind == RestartKind.KICKOFF:
+				p.target = _kickoff_spot(p)  # walking back after a goal
+			elif id == _dribbler_id:
 				p.target = _goal_for(t)
 			elif id == press_id:
 				p.target = holder.position
 				p.role = PlayerState.Role.PRESS
-			elif id == ball.holder_id and tick < p.controlling_until_tick:
-				p.target = p.position  # first touch: holds the ball in place
+			elif id == ball.holder_id and (tick < p.controlling_until_tick or _set_piece_kind(p) != RestartKind.NONE):
+				p.target = p.position  # first touch, or a restart taker yet to play it: holds the ball in place
 			elif id == chase_ids[t]:
 				# The intended receiver runs to where he expects the pass (its intended aim), so a misplaced pass
 				# becomes a contest; once it has arrived or is loose, everyone goes for the ball. Clamped because a
@@ -374,9 +455,27 @@ func _move_players() -> void:
 				if t == _possession_team and not p.is_keeper and id != ball.holder_id:
 					spot = _find_space(t, spot, max_x)
 				p.target = _to_frame(t, spot)
+			if dead_ball and t != _restart_team and not p.is_keeper:
+				p.target = _keep_off(p.target, keep_off)
 			var before := p.position
 			p.position = p.position.move_toward(p.target, _move_speed(p))
 			p.velocity = p.position - before
+
+
+## `target` pushed straight away from the restart spot to `min_dist` off it, then clamped to the pitch, so a target
+## pinned against a line can end up a little closer (and one exactly on the spot stays there).
+func _keep_off(target: Vector2, min_dist: float) -> Vector2:
+	var away := target - _restart_spot
+	if away.length() >= min_dist:
+		return target
+	return (_restart_spot + away.normalized() * min_dist).clamp(Vector2.ZERO, PITCH_SIZE)
+
+
+## `p`'s kickoff spot in world coordinates: his formation slot, kept in his own half.
+func _kickoff_spot(p: PlayerState) -> Vector2:
+	var slot := p.home_position
+	slot.x = minf(slot.x, CENTRE.x)
+	return _to_frame(p.team, slot)
 
 
 ## Formation slot shifted towards the ball, pushed up when the team has possession, in p's attack frame.
@@ -428,7 +527,7 @@ func _move_speed(p: PlayerState) -> float:
 	var b := _balance
 	var speed := lerpf(b.player_speed_min, b.player_speed_max, p.attr(PlayerState.Attr.PACE) / 100.0)
 	if p.id == ball.holder_id:
-		speed *= b.dribble_speed_factor
+		speed *= lerpf(b.carry_speed_factor, b.dribble_speed_factor, _pressure(p))
 	# Faster running downhill, slower uphill: the share of his movement along the slope, times its steepness.
 	speed *= 1.0 + b.tilt_speed_mult * p.position.direction_to(p.target).x * downhill_x()
 	return speed
@@ -461,12 +560,12 @@ func _resolve_tackle() -> void:
 		tk.tackle_ready_tick = tick + _tackle_cooldown_ticks + 1
 		if _rng.randf() < _balance.foul_chance:
 			_foul(tk, h)
+			_begin_restart(RestartKind.FREE_KICK, h.team, h.position, _nearest(h.team, h.position, false))
 
 
 ## `tk` fouled `h` with a failed tackle: a favour penalty, maybe a yellow, and a second yellow sends him off.
 func _foul(tk: PlayerState, h: PlayerState) -> void:
 	var b := _balance
-	# shortcut: no free kicks; the fouled holder plays on. Add free kicks with set pieces.
 	_emit(MatchEvent.Kind.FOUL, tk.id, {"victim": h.id})
 	_add_favour(tk, b.favour_foul, FavourSource.FOUL)
 	if _rng.randf() >= b.yellow_chance:
@@ -493,7 +592,7 @@ func _send_off(p: PlayerState) -> void:
 	_rebuild_on_pitch()
 
 
-## Moves the ball one tick: glued to the holder, or rolling loose and contested.
+## Moves the ball one tick: glued to the holder, flying uncontested as a shot, or rolling loose and contested.
 ## The single place tilt will act on the ball.
 func _update_ball() -> void:
 	if ball.holder_id >= 0:
@@ -502,9 +601,10 @@ func _update_ball() -> void:
 		ball.velocity = h.velocity
 		return
 	var from := ball.position
+	var shot := _shooter_id >= 0
 	if ball.in_flight:
 		# A pass flies straight at pass_speed, then dies at its aim and rolls on as a loose ball.
-		if from.distance_to(ball.aim) <= _balance.pass_speed:
+		if from.distance_to(ball.aim) <= (_balance.shot_speed if shot else _balance.pass_speed):
 			ball.position = ball.aim
 			ball.velocity *= _balance.pass_arrive_factor
 			ball.in_flight = false
@@ -514,6 +614,17 @@ func _update_ball() -> void:
 		ball.velocity.x += _balance.tilt_ball_accel * downhill_x()  # a loose ball rolls downhill
 		ball.position += ball.velocity
 		ball.velocity *= _balance.ball_friction
+
+	if shot:
+		# Nobody contests a shot. It ends at its aim, over a touchline, or over the goal line wide of the posts.
+		var p := ball.position
+		var past_goal_line := p.x < 0.0 or p.x > PITCH_SIZE.x
+		if ball.in_flight and past_goal_line and absf(p.y - CENTRE.y) <= GOAL_HALF_WIDTH:
+			ball.position = ball.aim  # in between the posts: the last metre at once, so a live ball is never in the net
+			ball.in_flight = false
+		if not ball.in_flight or p.y < 0.0 or p.y > PITCH_SIZE.y or past_goal_line:
+			_end_shot(from)
+		return
 
 	var winner: PlayerState = null
 	var best := -INF
@@ -539,11 +650,38 @@ func _update_ball() -> void:
 	if winner:
 		_win_loose_ball(winner)
 	elif not Rect2(Vector2.ZERO, PITCH_SIZE).has_point(ball.position):
-		# shortcut: no set pieces; the nearest opponent just gets the ball. Add throw-ins/corners with set pieces.
+		_ball_out(from)
+
+
+## The ball left the pitch on its way from `from` to where it is now: a throw-in, goal kick or corner, by the line it
+## crossed first and who touched it last. `from` may itself be just off the pitch (a pass released on the line).
+func _ball_out(from: Vector2) -> void:
+	var to := ball.position
+	var t := INF
+	var axis := 0  # 0: a goal line, 1: a touchline
+	for a in 2:
+		var edge := clampf(to[a], 0.0, PITCH_SIZE[a])
+		if edge != to[a] and (edge - from[a]) / (to[a] - from[a]) < t:
+			t = (edge - from[a]) / (to[a] - from[a])
+			axis = a
+	var exit := from.lerp(to, clampf(t, 0.0, 1.0)).clamp(Vector2.ZERO, PITCH_SIZE)
+	exit[axis] = clampf(to[axis], 0.0, PITCH_SIZE[axis])  # exactly on the line it crossed
+	if axis == 1:
 		var team := 1 - ball.last_touch_team
-		var p := players[_nearest(team, ball.position, true)]
-		_emit(MatchEvent.Kind.OUT, -1, {"to": p.id})
-		_give_ball(p)
+		_begin_restart(RestartKind.THROW_IN, team, exit, _nearest(team, exit, false))
+		return
+	var defender := 0 if _to_frame(0, exit).x < CENTRE.x else 1
+	if ball.last_touch_team != defender:
+		_goal_kick(defender)
+		return
+	# shortcut: a corner is a ground pass, no aerial duels; add crosses with heading.
+	var flag := Vector2(exit.x, 0.0 if exit.y < CENTRE.y else PITCH_SIZE.y)
+	_begin_restart(RestartKind.CORNER, 1 - defender, flag, _nearest(1 - defender, flag, false))
+
+
+## Goal kick for `team`: from the edge of its six-yard box, taken by its keeper.
+func _goal_kick(team: int) -> void:
+	_begin_restart(RestartKind.GOAL_KICK, team, _to_frame(team, Vector2(SIX_YARD_DEPTH, CENTRE.y)), _keeper_of(team).id)
 
 
 func _win_loose_ball(p: PlayerState) -> void:
@@ -582,15 +720,12 @@ func _win_loose_ball(p: PlayerState) -> void:
 			_add_favour(pp, b.favour_final_third, FavourSource.FINAL_THIRD)
 
 
-## Puts the ball at `p`'s feet. A change of team resets the losing side's pass chain and the assist record.
+## Puts the ball at `p`'s feet and ends any set-piece limits. A change of team resets the losing side's pass chain and
+## the assist record.
 func _give_ball(p: PlayerState) -> void:
-	if p.team != _possession_team:
-		if _possession_team >= 0:
-			_chain[_possession_team] = 0
-		_last_complete_passer = -1
-		_last_complete_receiver = -1
-		_possession_team = p.team
-		_runs_on = false
+	_set_possession(p.team)
+	_taker_id = -1
+	_taker_kind = RestartKind.NONE
 	ball.holder_id = p.id
 	ball.last_touch_team = p.team
 	ball.position = p.position
@@ -602,23 +737,93 @@ func _give_ball(p: PlayerState) -> void:
 	_pass_receiver_id = -1
 
 
+## A change of team resets the losing side's pass chain, the assist record and runs.
+func _set_possession(team: int) -> void:
+	if team == _possession_team:
+		return
+	if _possession_team >= 0:
+		_chain[_possession_team] = 0
+	_last_complete_passer = -1
+	_last_complete_receiver = -1
+	_possession_team = team
+	_runs_on = false
+
+
+## Match start and halftime: everyone is placed on their kickoff spot at once, and `team` kicks off once the
+## restart pause is over.
 func _kickoff(team: int) -> void:
 	for t in 2:
 		for id: int in _on_pitch_ids[t]:
 			var p := players[id]
-			var slot := p.home_position
-			slot.x = minf(slot.x, CENTRE.x)
-			p.position = _to_frame(t, slot)
+			p.position = _kickoff_spot(p)
 			p.velocity = Vector2.ZERO
 			p.target = p.position
 	var kicker := players[_most_advanced(team)]
 	kicker.position = CENTRE
 	kicker.target = CENTRE
+	_begin_restart(RestartKind.KICKOFF, team, CENTRE, kicker.id)
+
+
+## Stops play for a `kind` restart by `team` from `spot`, taken by `taker_id`. The ball goes to the spot at
+## `place_tick` (after a goal it waits in the net until then); play goes live restart_pause_seconds after the taker
+## reaches it. Every restart starts a new move: no pass chain, no assist.
+func _begin_restart(kind: RestartKind, team: int, spot: Vector2, taker_id: int, place_tick: int = tick) -> void:
+	dead_ball = true
+	restart_kind = kind
+	_restart_team = team
+	_restart_spot = spot
+	_restart_taker = taker_id
+	_place_tick = place_tick
+	_live_tick = -1
+	_dribbler_id = -1
+	_shooter_id = -1
+	ball.holder_id = -1
+	ball.in_flight = false
+	ball.velocity = Vector2.ZERO
 	_chain = [0, 0]
-	_possession_team = -1
-	_give_ball(kicker)
-	_restart_tick = tick
-	_emit(MatchEvent.Kind.KICKOFF, kicker.id)
+	_last_complete_passer = -1
+	_last_complete_receiver = -1
+	if kind == RestartKind.KICKOFF:
+		_possession_team = -1  # so runs reset even if the same team kicks off
+	_set_possession(team)
+	if place_tick <= tick:
+		_place_ball()
+
+
+## The ball goes to the restart spot: KICKOFF, or RESTART {kind, team}, naming the taker.
+func _place_ball() -> void:
+	_place_tick = -1
+	ball.position = _restart_spot
+	if restart_kind == RestartKind.KICKOFF:
+		_emit(MatchEvent.Kind.KICKOFF, _restart_taker)
+	else:
+		_emit(MatchEvent.Kind.RESTART, _restart_taker, {"kind": restart_kind, "team": _restart_team})
+
+
+## Start of each dead-ball tick: place the ball once a goal's pause is over, and go live once the restart pause after
+## the taker's arrival (noted at the end of step()) is over. Going live hands him the ball, and he plays it this tick.
+func _update_restart() -> void:
+	if tick < _place_tick:
+		return  # still in the net
+	if tick == _place_tick:
+		_place_ball()
+	if _live_tick < 0 or tick < _live_tick:
+		return
+	dead_ball = false
+	var kind := restart_kind
+	restart_kind = RestartKind.NONE
+	var taker := players[_restart_taker]
+	_give_ball(taker)  # clears the taker fields, so they're set after it
+	taker.controlling_until_tick = tick
+	_taker_id = taker.id
+	_taker_kind = kind
+
+
+## The restart `h` is taking while its limits last; NONE if he isn't the taker or has held it set_piece_hold_seconds.
+func _set_piece_kind(h: PlayerState) -> RestartKind:
+	if h.id != _taker_id or tick - _held_since_tick >= _set_piece_hold_ticks:
+		return RestartKind.NONE
+	return _taker_kind
 
 
 ## Changes `p`'s favour by `amount` (clamped to 0-100), tallies what actually changed under `source`, and turns him
@@ -764,6 +969,11 @@ func _nearest(team: int, pos: Vector2, include_keeper: bool) -> int:
 func _nearest_opponent_dist(team: int, pos: Vector2) -> float:
 	var id := _nearest(1 - team, pos, true)
 	return INF if id < 0 else players[id].position.distance_to(pos)
+
+
+## How closely `p` is pressed: 1 with an opponent on him, 0 with nobody within pressure_radius.
+func _pressure(p: PlayerState) -> float:
+	return clampf(1.0 - _nearest_opponent_dist(p.team, p.position) / _balance.pressure_radius, 0.0, 1.0)
 
 
 ## Distance from the pass lane `from` (release point) -> `to` to the nearest opponent who can contest it. Opponents

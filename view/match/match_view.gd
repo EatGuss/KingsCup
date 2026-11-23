@@ -21,6 +21,10 @@ const GRASS_COLOR: Color = Color("2f6b34")
 const LINE_COLOR: Color = Color(1.0, 1.0, 1.0, 0.8)
 const TEAM_COLORS: Array[Color] = [Color("d94a3d"), Color("3d6fd9")]
 const KEEPER_COLORS: Array[Color] = [Color("f2b33d"), Color("3dd9c4")]
+const RESTART_LABELS: Array[String] = ["", "Kick-off", "Throw-in", "Goal kick", "Corner", "Free kick"]  # by RestartKind
+const GOAL_FONT_SIZE: int = 48
+const LABEL_FONT_SIZE: int = 10
+const BANNER_COLOR: Color = Color(1.0, 0.9, 0.3)
 
 var sim: MatchSim
 var match_seed: int = DEFAULT_SEED
@@ -36,6 +40,8 @@ var _prev: PackedVector2Array
 var _curr: PackedVector2Array
 var _prev_ball: Vector2
 var _curr_ball: Vector2
+## The GOAL! banner shows until sim.tick passes this: the goal's pause.
+var _goal_until_tick: int = -1
 
 @onready var _hud: Label = $HUD/Label
 
@@ -99,6 +105,7 @@ func _start(new_seed: int) -> void:
 	match_seed = new_seed
 	sim = MatchSim.new(new_seed, _balance)
 	_acc = 0.0
+	_goal_until_tick = -1
 	_snapshot()
 	_prev = _curr
 	_prev_ball = _curr_ball
@@ -113,9 +120,11 @@ func _advance() -> void:
 	for e in events:
 		# shortcut: stand-in event feed in the output panel; the bottom panel's feed will replace it.
 		print("t%d %s #%d %s" % [e.tick, MatchEvent.Kind.keys()[e.kind], e.player_id, e.data])
-		if e.kind == MatchEvent.Kind.KICKOFF or e.kind == MatchEvent.Kind.HALFTIME:
-			_prev = _curr  # players teleport to their kickoff spots: snap, don't slide
+		if e.kind == MatchEvent.Kind.HALFTIME or (e.kind == MatchEvent.Kind.KICKOFF and e.tick == 0):
+			_prev = _curr  # players teleport to their kickoff spots: snap, don't slide (after a goal they walk back)
 			_prev_ball = _curr_ball
+		elif e.kind == MatchEvent.Kind.GOAL:
+			_goal_until_tick = e.tick + SimTime.seconds_to_ticks(_balance.goal_pause_seconds)
 
 
 func _snapshot() -> void:
@@ -145,7 +154,16 @@ func _draw() -> void:
 		draw_circle(at, PLAYER_RADIUS, KEEPER_COLORS[p.team] if p.is_keeper else TEAM_COLORS[p.team])
 		if p.id == sim.ball.holder_id:
 			draw_arc(at, PLAYER_RADIUS + 1.0, 0.0, TAU, 16, Color.WHITE)
-	draw_circle(ball_screen(), BALL_RADIUS, Color.WHITE)
+	draw_circle(ball_screen(), BALL_RADIUS, Color.WHITE)  # after the goals, so a ball in the net shows inside it
+
+	var font := ThemeDB.fallback_font
+	var width := pitch.x * PX_PER_M
+	if sim.tick <= _goal_until_tick:
+		draw_string(font, to_screen(Vector2(0.0, MatchSim.CENTRE.y)), "GOAL!", HORIZONTAL_ALIGNMENT_CENTER, width,
+				GOAL_FONT_SIZE, BANNER_COLOR)
+	elif sim.dead_ball:
+		draw_string(font, to_screen(Vector2(0.0, pitch.y - 2.0)), RESTART_LABELS[sim.restart_kind],
+				HORIZONTAL_ALIGNMENT_CENTER, width, LABEL_FONT_SIZE)
 
 
 ## A box centred on the goal at goal-line x `end`, `size.x` deep in direction `dir` and `size.y` wide.

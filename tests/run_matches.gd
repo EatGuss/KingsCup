@@ -5,6 +5,11 @@ extends SceneTree
 const ID_KEYS: Array[String] = ["to", "passer", "receiver", "assist_id", "victim"]
 ## Tolerance when checking the sim's favour tally against the players' actual favour change.
 const TALLY_EPSILON: float = 0.001
+## Events that need the ball in play: none while it's dead, and only the shot's own outcome while a shot flies.
+const PLAY_KINDS: Array[int] = [
+	MatchEvent.Kind.PASS, MatchEvent.Kind.SHOT, MatchEvent.Kind.TACKLE, MatchEvent.Kind.FOUL,
+	MatchEvent.Kind.PASS_COMPLETE, MatchEvent.Kind.INTERCEPT, MatchEvent.Kind.LOOSE_BALL_WON, MatchEvent.Kind.GOAL,
+]
 
 var _failed: bool = false
 
@@ -58,6 +63,9 @@ func _init() -> void:
 	var ft_min: Array[float] = [0.0, 0.0]
 	var ft_lowest: Array[float] = [INF, INF]
 	var eye: Array[float] = [0.0, 0.0]
+	var restarts: Array[int] = [0, 0, 0, 0, 0, 0]  # by MatchSim.RestartKind
+	var dead_ticks := 0
+	var set_piece_holds := 0
 	var gained := PackedFloat64Array()  # [team * sources + source], summed over matches
 	var lost := PackedFloat64Array()
 	var skipped := PackedFloat64Array()
@@ -102,6 +110,10 @@ func _init() -> void:
 		ticks += r["ticks"]
 		pupil_goals += r["pupil_goals"]
 		even_goals += r["even_goals"]
+		for k in restarts.size():
+			restarts[k] += r["restarts"][k]
+		dead_ticks += r["dead_ticks"]
+		set_piece_holds += r["set_piece_holds"]
 
 	var n := float(maxi(matches, 1))
 	var held := float(maxi(possession[0] + possession[1], 1))
@@ -112,6 +124,14 @@ func _init() -> void:
 	print("shot accuracy: on target %.1f%%, goals per shot %.1f%%" % [
 		100.0 * on_target / maxi(shots, 1), 100.0 * (goals[0] + goals[1]) / maxi(shots, 1)])
 	print("avg shot distance: %.1f m" % (shot_dist / maxi(shots, 1)))
+	var live := float(maxi(ticks - dead_ticks, 1))
+	print("ball dead: %.1f%% of ticks | per 100 live ticks: goals %.3f, shots %.3f" % [
+		100.0 * dead_ticks / maxi(ticks, 1), 100.0 * (goals[0] + goals[1]) / live, 100.0 * shots / live])
+	print("restarts per match: kick-off %.2f, throw-in %.2f, goal kick %.2f, corner %.2f, free kick %.2f" % [
+		restarts[MatchSim.RestartKind.KICKOFF] / n, restarts[MatchSim.RestartKind.THROW_IN] / n,
+		restarts[MatchSim.RestartKind.GOAL_KICK] / n, restarts[MatchSim.RestartKind.CORNER] / n,
+		restarts[MatchSim.RestartKind.FREE_KICK] / n])
+	print("throw-ins and corners held at go-live for want of a legal option: %d" % set_piece_holds)
 	print("pass completion: %.1f%%  (%.1f passes per match, %.1f through balls)" % [
 		100.0 * completes / maxi(passes, 1), passes / n, through / n])
 	print("intercepted on release tick: %.1f%%" % (100.0 * release_intercepts / maxi(passes, 1)))
@@ -159,6 +179,7 @@ func _init() -> void:
 		_fail("seed %d produced two different matches" % seed_base)
 	if not _failed:
 		print("bench / on-pitch / tackle / role / target / flight / first-touch / favour / sent-off / pupil / tilt checks: OK")
+		print("dead-ball / restart-taker / set-piece / shot-outcome / ball-in-play checks: OK")
 	quit(1 if _failed else 0)
 
 
@@ -196,6 +217,16 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 	var even_goals := 0
 	var eye_sum: Array[float] = [0.0, 0.0]
 	var ticks := 0
+	var restarts: Array[int] = [0, 0, 0, 0, 0, 0]  # by MatchSim.RestartKind
+	var dead_ticks := 0
+	var set_piece_holds := 0
+	# The restart the ball is waiting for: its taker, team and kind, from its KICKOFF or RESTART event.
+	var pending_taker := -1
+	var pending_team := -1
+	var pending_kind: int = MatchSim.RestartKind.NONE
+	# The shot in flight: the shooting team (-1 if none) and what its rolls said ("goal", "saved" or "wide").
+	var shot_team := -1
+	var shot_outcome := ""
 	var trace: Array = []
 	while not sim.is_finished():
 		var tacklers := {}
@@ -207,6 +238,7 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 			held_at = sim.players[controlling].position
 		var kickoff := false
 		var passed := false
+		var was_dead := sim.dead_ball
 		var events := sim.step()
 		ticks += 1
 		# Events up to and including a player's red may name him, though he's off the pitch once the tick ends.
@@ -214,21 +246,72 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 		for e in events:
 			if e.kind == MatchEvent.Kind.CARD and e.data["color"] == "red":
 				red_now[e.player_id] = true
+		# Dead-ball state through the tick, following the events in order. A dead tick may only go live: the pending
+		# taker plays the restart at the start of the tick, and that's the one decision it can hold.
+		var dead := was_dead
+		var live_taker := -1
+		var live_kind: int = MatchSim.RestartKind.NONE
+		var live_pass := -1.0  # distance of the go-live pass, if he passed
+		if was_dead and not sim.last_decision.is_empty():
+			if sim.last_decision["holder"] != pending_taker or sim.players[pending_taker].team != pending_team:
+				_fail("seed %d tick %d: player %d decided while the ball was dead (taker %d, team %d)" % [
+					match_seed, sim.tick - 1, sim.last_decision["holder"], pending_taker, pending_team])
+			dead = false
+			live_taker = pending_taker
+			live_kind = pending_kind
 		for e in events:
 			trace.append_array([e.kind, e.tick, e.player_id])
 			_check_ids(sim, e, sent_off, red_now)
+			var kind_name: String = MatchEvent.Kind.keys()[e.kind]
+			if dead and e.kind in PLAY_KINDS:
+				_fail("seed %d tick %d: %s while the ball was dead" % [match_seed, e.tick, kind_name])
+			# Every shot ends exactly once, as its rolls said, unless a half ends first.
+			if shot_team >= 0:
+				var outcome := ""
+				if e.kind == MatchEvent.Kind.GOAL:
+					outcome = "goal"
+				elif e.kind == MatchEvent.Kind.RESTART and e.data["kind"] == MatchSim.RestartKind.GOAL_KICK:
+					outcome = "wide"
+				elif e.kind == MatchEvent.Kind.HALFTIME or e.kind == MatchEvent.Kind.FULL_TIME:
+					shot_team = -1
+				elif e.kind in PLAY_KINDS or e.kind == MatchEvent.Kind.RESTART or e.kind == MatchEvent.Kind.KICKOFF:
+					_fail("seed %d tick %d: %s while a shot was in flight" % [match_seed, e.tick, kind_name])
+				if outcome != "":
+					if outcome != shot_outcome:
+						_fail("seed %d tick %d: shot rolled %s but ended %s" % [match_seed, e.tick, shot_outcome, outcome])
+					shot_team = -1
+			elif e.kind == MatchEvent.Kind.GOAL:
+				_fail("seed %d tick %d: GOAL with no shot in flight" % [match_seed, e.tick])
 			match e.kind:
 				MatchEvent.Kind.KICKOFF:
 					kickoff = true
+					restarts[MatchSim.RestartKind.KICKOFF] += 1
+					dead = true
+					pending_taker = e.player_id
+					pending_team = sim.players[e.player_id].team
+					pending_kind = MatchSim.RestartKind.KICKOFF
+				MatchEvent.Kind.RESTART:
+					restarts[e.data["kind"]] += 1
+					dead = true
+					pending_taker = e.player_id
+					pending_team = e.data["team"]
+					pending_kind = e.data["kind"]
+					if sim.players[e.player_id].team != pending_team:
+						_fail("seed %d tick %d: %s taker %d isn't on team %d" % [
+							match_seed, e.tick, MatchSim.RestartKind.keys()[pending_kind], e.player_id, pending_team])
 				MatchEvent.Kind.INTERCEPT:
 					release_intercepts += int(passed)  # one contest per tick, so this is this tick's pass
 				MatchEvent.Kind.SHOT:
 					shots += 1
 					on_target += int(e.data["on_target"])
 					shot_dist += e.data["distance"]
+					shot_team = sim.players[e.player_id].team
+					shot_outcome = "goal" if e.data["goal"] else ("saved" if e.data["on_target"] else "wide")
 				MatchEvent.Kind.PASS:
 					passes += 1
 					passed = true
+					if e.player_id == live_taker:
+						live_pass = e.data["distance"]
 					through += int(e.data["through"])
 					forward_to_forward += int(sim.players[e.player_id].is_runner and sim.players[e.data["to"]].is_runner)
 				MatchEvent.Kind.PASS_COMPLETE:
@@ -259,10 +342,34 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 				MatchEvent.Kind.REDEEMED:
 					redemptions += 1
 				MatchEvent.Kind.GOAL:
+					dead = true
 					# Grace only changes at a retarget, a Wretch or a red, so the split after the step is the goal's.
 					var team := sim.players[e.player_id].team
 					pupil_goals += int(sim.pupils_on(team) > sim.pupils_on(1 - team))
 					even_goals += int(sim.pupils_on(team) == sim.pupils_on(1 - team))
+		if dead != sim.dead_ball:
+			_fail("seed %d tick %d: events say dead %s but dead_ball is %s" % [match_seed, sim.tick - 1, dead, sim.dead_ball])
+		dead_ticks += int(sim.dead_ball)
+		if sim.dead_ball and sim.ball.holder_id >= 0:
+			_fail("seed %d tick %d: ball held by %d while dead" % [match_seed, sim.tick, sim.ball.holder_id])
+		var bp := sim.ball.position
+		if not sim.dead_ball and (bp.x < 0.0 or bp.x > MatchSim.PITCH_SIZE.x or bp.y < 0.0 or bp.y > MatchSim.PITCH_SIZE.y):
+			_fail("seed %d tick %d: ball at %s is off the pitch while live" % [match_seed, sim.tick, bp])
+		# Saved: the defending side has the ball (its keeper, or the sim's stand-in for a sent-off keeper).
+		if shot_team >= 0 and sim.ball.holder_id >= 0:
+			if sim.players[sim.ball.holder_id].team == shot_team or shot_outcome != "saved":
+				_fail("seed %d tick %d: shot rolled %s but player %d has the ball" % [
+					match_seed, sim.tick - 1, shot_outcome, sim.ball.holder_id])
+			shot_team = -1
+		# A throw-in or corner is passed (a throw-in within throw_range), or held only when nothing is in range.
+		if live_kind == MatchSim.RestartKind.THROW_IN or live_kind == MatchSim.RestartKind.CORNER:
+			var d := sim.last_decision
+			if d["choice"] == "hold" and (d["pass_targets"] as Dictionary).is_empty():
+				set_piece_holds += 1
+			elif d["choice"] != "pass" or live_pass < 0.0 \
+					or (live_kind == MatchSim.RestartKind.THROW_IN and live_pass > balance.throw_range):
+				_fail("seed %d tick %d: %s taken as %s (pass %.1f m)" % [
+					match_seed, sim.tick - 1, MatchSim.RestartKind.keys()[live_kind], d["choice"], live_pass])
 		for id: int in red_now:
 			bench[id] = sim.players[id].position  # from now on he must stay put, like the bench
 		longest_chain = maxi(longest_chain, maxi(sim.pass_chain(0), sim.pass_chain(1)))
@@ -335,6 +442,9 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 		trace.append(p.favour)
 	trace.append(sim.tilt)
 	return {
+		"restarts": restarts,
+		"dead_ticks": dead_ticks,
+		"set_piece_holds": set_piece_holds,
 		"wretch_parts": wretch_parts,
 		"graced_ticks": graced_ticks,
 		"locked": locked,

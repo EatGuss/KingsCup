@@ -11,7 +11,7 @@ enum Kind {
 	LOOSE_BALL_WON,
 	SHOT,
 	GOAL,
-	OUT,
+	RESTART,  ## the ball is placed for a data["kind"] (MatchSim.RestartKind, never KICKOFF) to data["team"]; player_id takes it
 	FOUL,  ## player_id fouled data["victim"]
 	CARD,  ## data["color"] is "yellow" or "red"; a second yellow emits a yellow, then a red
 	WRETCHED,  ## favour fell to wretch_threshold; data["part"] is the PlayerState.WretchPart twisted
