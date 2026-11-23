@@ -32,6 +32,12 @@ func _process(_delta: float) -> bool:
 	if _frame == 1:
 		_press(KEY_3)
 	if _restart_frame < 0:
+		var downhill := _view.sim.downhill_x()
+		if absf(downhill) > 0.05:  # the end the ball rolls toward sits lower on screen
+			var drop := (_view.transform * _view.to_screen(Vector2(MatchSim.PITCH_SIZE.x, 0.0))).y \
+					- (_view.transform * _view.to_screen(Vector2.ZERO)).y
+			_check(signf(drop) == signf(downhill), "pitch tilts the wrong way: downhill %+.2f, +x end drop %+.1f px"
+					% [downhill, drop])
 		if not _view.sim.is_finished() and _frame < MAX_MATCH_FRAMES:
 			return false
 		_check(_view.sim.is_finished(), "match not finished after %d frames at 4x" % _frame)

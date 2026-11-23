@@ -3,6 +3,7 @@ extends Node2D
 ## Plays a MatchSim on screen with circles, interpolating between ticks. Reads sim state only; never writes it.
 ## Keys (Input Map): Space pause, N step one tick while paused, 1/2/3 = 1x/2x/4x, R restart with seed + 1.
 ## The DebugOverlay child toggles itself with F1.
+## The whole node (pitch, players, ball, overlay) tilts with the sim; the HUD and the GOAL!/restart text stay level.
 
 const DEFAULT_SEED: int = 42
 const TICK_LENGTH: float = 1.0 / SimTime.TICK_RATE
@@ -25,6 +26,8 @@ const RESTART_LABELS: Array[String] = ["", "Kick-off", "Throw-in", "Goal kick", 
 const GOAL_FONT_SIZE: int = 48
 const LABEL_FONT_SIZE: int = 10
 const BANNER_COLOR: Color = Color(1.0, 0.9, 0.3)
+## Pitch rotation at full tilt (one team holding every pupil), with the downhill end lower on screen.
+const MAX_TILT_DEGREES: float = 5.0
 
 var sim: MatchSim
 var match_seed: int = DEFAULT_SEED
@@ -83,6 +86,10 @@ func _process(delta: float) -> void:
 	var state := "FT" if sim.is_finished() else ("paused" if _paused else "%dx" % _speed)
 	_hud.text = "%d - %d   %d'   pupils %d : %d   seed %d   %s" % [
 		sim.score[0], sim.score[1], minute, sim.pupils_on(0), sim.pupils_on(1), match_seed, state]
+	# downhill_x() is the tilt normalised to full tilt, signed toward +x; positive rotation is clockwise, so +x drops.
+	var angle := deg_to_rad(MAX_TILT_DEGREES) * sim.downhill_x()
+	var pivot := to_screen(MatchSim.CENTRE)
+	transform = Transform2D(angle, pivot - pivot.rotated(angle))  # rotate about the pitch centre
 	queue_redraw()
 
 
@@ -156,6 +163,7 @@ func _draw() -> void:
 			draw_arc(at, PLAYER_RADIUS + 1.0, 0.0, TAU, 16, Color.WHITE)
 	draw_circle(ball_screen(), BALL_RADIUS, Color.WHITE)  # after the goals, so a ball in the net shows inside it
 
+	draw_set_transform_matrix(transform.affine_inverse())  # undo the tilt: the text stays level
 	var font := ThemeDB.fallback_font
 	var width := pitch.x * PX_PER_M
 	if sim.tick <= _goal_until_tick:
