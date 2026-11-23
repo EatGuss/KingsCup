@@ -14,8 +14,12 @@ enum Kind {
 	OUT,
 	FOUL,  ## player_id fouled data["victim"]
 	CARD,  ## data["color"] is "yellow" or "red"; a second yellow emits a yellow, then a red
-	WRETCHED,  ## favour fell to wretch_threshold
+	WRETCHED,  ## favour fell to wretch_threshold; data["part"] is the PlayerState.WretchPart twisted
 	REDEEMED,  ## a Wretch's favour climbed back to redeem_threshold
+	GRACED,  ## a pupil locked onto player_id
+	UNGRACED,  ## player_id's pupil left him
+	PUPILS_CHANGED,  ## data["home"], data["away"]: pupils locked on each team; the rest are wandering
+	TILT_CHANGED,  ## data["target"]: pupils on home - pupils on away, which the tilt now moves toward
 	HALFTIME,
 	FULL_TIME,
 }

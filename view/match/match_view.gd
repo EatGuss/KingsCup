@@ -75,7 +75,8 @@ func _process(delta: float) -> void:
 	_alpha = 1.0 if _paused or sim.is_finished() else _acc / TICK_LENGTH
 	var minute := int(sim.tick * SimTime.MATCH_SECONDS_PER_TICK / 60.0)
 	var state := "FT" if sim.is_finished() else ("paused" if _paused else "%dx" % _speed)
-	_hud.text = "%d - %d   %d'   seed %d   %s" % [sim.score[0], sim.score[1], minute, match_seed, state]
+	_hud.text = "%d - %d   %d'   pupils %d : %d   seed %d   %s" % [
+		sim.score[0], sim.score[1], minute, sim.pupils_on(0), sim.pupils_on(1), match_seed, state]
 	queue_redraw()
 
 

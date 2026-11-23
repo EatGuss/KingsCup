@@ -6,8 +6,19 @@ enum Attr { PACE, STRENGTH, PASSING, VISION, FINISHING, TACKLING, STAMINA }
 ## What an on-pitch player is doing this tick. SUPPORT: holding shape, carrying or receiving the ball.
 ## PRESS: going after the opponents' ball. MAKING_RUN: running beyond the defence.
 enum Role { SUPPORT, PRESS, MAKING_RUN }
+## The body part the Eye twisted when he became a Wretch; NONE when he isn't one.
+enum WretchPart { NONE, HEAD, TORSO, ARMS, LEGS }
 
 const ATTR_AVERAGE: float = 50.0
+# shortcut: two of the jam's seven attributes per part; expand when the full attribute list arrives.
+## Attributes scaled by wretch_part_mult for each WretchPart, indexed by WretchPart.
+const WRETCH_PART_ATTRS: Array[Array] = [
+	[],
+	[Attr.VISION, Attr.PASSING],
+	[Attr.STAMINA, Attr.STRENGTH],
+	[Attr.STRENGTH, Attr.TACKLING],
+	[Attr.PACE, Attr.FINISHING],
+]
 ## Favour every player starts a match at, and drifts back toward.
 const FAVOUR_NEUTRAL: float = 50.0
 
@@ -34,24 +45,45 @@ var tackle_ready_tick: int = 0
 var controlling_until_tick: int = 0
 ## The Eye's opinion of him, 0-100.
 var favour: float = FAVOUR_NEUTRAL
-## Twisted by the Eye: his favour fell to wretch_threshold, and attr() is scaled down until he's redeemed.
-var is_wretch: bool = false
+## Twisted by the Eye (his favour fell to wretch_threshold): one body part's attributes are scaled down until he's
+## redeemed. Read-only for views.
+var wretch_part: WretchPart = WretchPart.NONE
+var is_wretch: bool:
+	get:
+		return wretch_part != WretchPart.NONE
+## Watched by one of the Eye's pupils: his highest base attribute gets grace_bonus. Read-only for views.
+var is_graced: bool = false
 var yellow_cards: int = 0
 ## Base attribute values (1-100), indexed by Attr. Read them through attr().
 var base_attrs: PackedInt32Array = PackedInt32Array()
 
-var _wretch_attr_mult: float
+var _balance: BalanceData
 
 
-func _init(p_id: int, p_team: int, wretch_attr_mult: float) -> void:
+func _init(p_id: int, p_team: int, balance: BalanceData) -> void:
 	id = p_id
 	team = p_team
-	_wretch_attr_mult = wretch_attr_mult
+	_balance = balance
 	# shortcut: identical average players; take stats from data/species/ once species exist.
 	base_attrs.resize(Attr.size())
 	base_attrs.fill(int(ATTR_AVERAGE))
 
 
 ## Current value of attribute `a`. The single place Wretch, Grace and shout modifiers will apply.
+## A Wretch can't be Graced, so at most one of the two applies.
 func attr(a: Attr) -> int:
-	return roundi(base_attrs[a] * _wretch_attr_mult) if is_wretch else base_attrs[a]
+	var value := base_attrs[a]
+	if a in WRETCH_PART_ATTRS[wretch_part]:
+		value = roundi(value * _balance.wretch_part_mult)
+	if is_graced and a == _best_base_attr():
+		value += _balance.grace_bonus
+	return clampi(value, 1, 100)
+
+
+## His highest base attribute; ties go to the earlier Attr.
+func _best_base_attr() -> Attr:
+	var best := 0
+	for a in Attr.size():
+		if base_attrs[a] > base_attrs[best]:
+			best = a
+	return best as Attr

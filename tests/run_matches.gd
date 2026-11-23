@@ -46,6 +46,14 @@ func _init() -> void:
 	var reds := 0
 	var wretches := 0
 	var redemptions := 0
+	var wretch_parts: Array[int] = [0, 0, 0, 0, 0]  # by PlayerState.WretchPart
+	var graced_ticks: Array[int] = [0, 0]
+	var locked := 0
+	var abs_tilt := 0.0
+	var one_sided := 0
+	var ticks := 0
+	var pupil_goals := 0
+	var even_goals := 0
 	var ft_avg: Array[float] = [0.0, 0.0]
 	var ft_min: Array[float] = [0.0, 0.0]
 	var ft_lowest: Array[float] = [INF, INF]
@@ -67,6 +75,7 @@ func _init() -> void:
 			ft_min[t] += r["ft_min"][t]
 			ft_lowest[t] = minf(ft_lowest[t], r["ft_min"][t])
 			eye[t] += r["eye"][t]
+			graced_ticks[t] += r["graced_ticks"][t]
 			for s in sources:
 				gained[t * sources + s] += r["gained"][t][s]
 				lost[t * sources + s] += r["lost"][t][s]
@@ -85,6 +94,14 @@ func _init() -> void:
 		reds += r["reds"]
 		wretches += r["wretches"]
 		redemptions += r["redemptions"]
+		for part in wretch_parts.size():
+			wretch_parts[part] += r["wretch_parts"][part]
+		locked += r["locked"]
+		abs_tilt += r["abs_tilt"]
+		one_sided += r["one_sided"]
+		ticks += r["ticks"]
+		pupil_goals += r["pupil_goals"]
+		even_goals += r["even_goals"]
 
 	var n := float(maxi(matches, 1))
 	var held := float(maxi(possession[0] + possession[1], 1))
@@ -105,6 +122,17 @@ func _init() -> void:
 	print("fouls per match: %.2f  yellows %.2f  reds %.2f" % [fouls / n, yellows / n, reds / n])
 	print("wretches per match: %.2f  redemptions %.2f (%.0f%% of Wretches)" % [
 		wretches / n, redemptions / n, 100.0 * redemptions / maxi(wretches, 1)])
+	print("wretches by part per match: head %.2f, torso %.2f, arms %.2f, legs %.2f" % [
+		wretch_parts[1] / n, wretch_parts[2] / n, wretch_parts[3] / n, wretch_parts[4] / n])
+	var all_goals := maxi(goals[0] + goals[1], 1)
+	var tick_count := float(maxi(ticks, 1))
+	print("pupils: %.2f locked per tick | graced player-ticks per match: home %.0f (%.1f%%), away %.0f" % [
+		locked / tick_count, graced_ticks[0] / n, 100.0 * graced_ticks[0] / maxi(graced_ticks[0] + graced_ticks[1], 1),
+		graced_ticks[1] / n])
+	print("tilt: average |tilt| %.2f | one team holds all %d pupils %.1f%% of ticks" % [
+		abs_tilt / tick_count, balance.pupil_count, 100.0 * one_sided / tick_count])
+	print("goals by the team with more pupils: %.1f%%  (at an even split %.1f%%)" % [
+		100.0 * pupil_goals / all_goals, 100.0 * even_goals / all_goals])
 	print("favour at full time (on-pitch): home avg %.1f, min %.1f (lowest %.1f) | away avg %.1f, min %.1f (lowest %.1f)"
 			% [ft_avg[0] / n, ft_min[0] / n, ft_lowest[0], ft_avg[1] / n, ft_min[1] / n, ft_lowest[1]])
 	print("eye standing (avg on-pitch team favour over the match): home %.1f  away %.1f" % [eye[0] / n, eye[1] / n])
@@ -130,7 +158,7 @@ func _init() -> void:
 	else:
 		_fail("seed %d produced two different matches" % seed_base)
 	if not _failed:
-		print("bench / on-pitch / tackle / role / target / flight / first-touch / favour / sent-off checks: OK")
+		print("bench / on-pitch / tackle / role / target / flight / first-touch / favour / sent-off / pupil / tilt checks: OK")
 	quit(1 if _failed else 0)
 
 
@@ -159,6 +187,13 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 	var reds := 0
 	var wretches := 0
 	var redemptions := 0
+	var wretch_parts: Array[int] = [0, 0, 0, 0, 0]
+	var graced_ticks: Array[int] = [0, 0]
+	var locked := 0
+	var abs_tilt := 0.0
+	var one_sided := 0
+	var pupil_goals := 0
+	var even_goals := 0
 	var eye_sum: Array[float] = [0.0, 0.0]
 	var ticks := 0
 	var trace: Array = []
@@ -220,8 +255,14 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 						yellows += 1
 				MatchEvent.Kind.WRETCHED:
 					wretches += 1
+					wretch_parts[e.data["part"]] += 1
 				MatchEvent.Kind.REDEEMED:
 					redemptions += 1
+				MatchEvent.Kind.GOAL:
+					# Grace only changes at a retarget, a Wretch or a red, so the split after the step is the goal's.
+					var team := sim.players[e.player_id].team
+					pupil_goals += int(sim.pupils_on(team) > sim.pupils_on(1 - team))
+					even_goals += int(sim.pupils_on(team) == sim.pupils_on(1 - team))
 		for id: int in red_now:
 			bench[id] = sim.players[id].position  # from now on he must stay put, like the bench
 		longest_chain = maxi(longest_chain, maxi(sim.pass_chain(0), sim.pass_chain(1)))
@@ -251,8 +292,25 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 					or (p.is_wretch and p.favour >= balance.redeem_threshold)):
 				_fail("seed %d tick %d: player %d favour %.2f but is_wretch %s" % [
 					match_seed, sim.tick, p.id, p.favour, p.is_wretch])
+			if p.is_graced and (not p.on_pitch or p.is_wretch):
+				_fail("seed %d tick %d: player %d is Graced but off the pitch or a Wretch" % [match_seed, sim.tick, p.id])
+		var graced: Array[int] = [0, 0]
+		for p in sim.players:
+			graced[p.team] += int(p.is_graced)
 		for t in 2:
 			eye_sum[t] += _team_favour(sim, t)["avg"]
+			graced_ticks[t] += graced[t]
+			if sim.pupils_on(t) != graced[t]:
+				_fail("seed %d tick %d: pupils_on(%d) is %d but %d players are Graced" % [
+					match_seed, sim.tick, t, sim.pupils_on(t), graced[t]])
+		if graced[0] + graced[1] > balance.pupil_count:
+			_fail("seed %d tick %d: %d players Graced, more than %d pupils" % [
+				match_seed, sim.tick, graced[0] + graced[1], balance.pupil_count])
+		if absf(sim.tilt) > balance.pupil_count:
+			_fail("seed %d tick %d: tilt %.3f beyond %d" % [match_seed, sim.tick, sim.tilt, balance.pupil_count])
+		locked += graced[0] + graced[1]
+		abs_tilt += absf(sim.tilt)
+		one_sided += int(graced[0] == balance.pupil_count or graced[1] == balance.pupil_count)
 
 	var ft_avg: Array[float] = [0.0, 0.0]
 	var ft_min: Array[float] = [0.0, 0.0]
@@ -275,7 +333,16 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 	for p in sim.players:
 		trace.append(p.position)
 		trace.append(p.favour)
+	trace.append(sim.tilt)
 	return {
+		"wretch_parts": wretch_parts,
+		"graced_ticks": graced_ticks,
+		"locked": locked,
+		"abs_tilt": abs_tilt,
+		"one_sided": one_sided,
+		"ticks": ticks,
+		"pupil_goals": pupil_goals,
+		"even_goals": even_goals,
 		"score": sim.score,
 		"possession": possession,
 		"tackles": tackles,

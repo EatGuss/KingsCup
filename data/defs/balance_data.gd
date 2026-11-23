@@ -107,11 +107,29 @@ extends Resource
 @export var favour_lost_ball: float = -4.0
 @export var favour_foul: float = -10.0
 @export var favour_yellow: float = -15.0
-## Every favour_drift_seconds, each on-pitch player's favour moves this much toward 50.
+## Won tackle (to the tackler; a won tackle is never a foul) and interception (to the interceptor).
+@export var favour_clean_tackle: float = 2.0
+@export var favour_interception: float = 1.0
+## Every favour_drift_seconds (wretch_drift_seconds for a Wretch), each on-pitch player's favour moves this much
+## toward 50.
 @export var favour_drift_amount: float = 1.0
 @export var favour_drift_seconds: float = 30.0
+@export var wretch_drift_seconds: float = 5.0
 ## At or below this favour a player becomes a Wretch; at or above redeem_threshold a Wretch returns to normal.
 @export var wretch_threshold: float = 15.0
 @export var redeem_threshold: float = 30.0
-## A Wretch's attributes are his base values times this.
-@export var wretch_attr_mult: float = 0.6
+## A Wretch's twisted body part scales its attributes (PlayerState.WRETCH_PART_ATTRS) by this.
+@export var wretch_part_mult: float = 0.5
+
+@export_group("Eye")
+## Pupils lock onto the most-favoured eligible players (above 50 favour, not a Wretch) and Grace them.
+@export var pupil_count: int = 5
+@export var pupil_retarget_seconds: float = 10.0
+## Added to a Graced player's highest base attribute.
+@export var grace_bonus: int = 6
+## Real seconds the tilt takes to reach a new target (pupils on home - pupils on away).
+@export var tilt_lag_seconds: float = 2.5
+## Metres per tick squared on a loose ball at full tilt, toward the downhill goal.
+@export var tilt_ball_accel: float = 0.3
+## Speed multiplier at full tilt for a player running straight downhill (+) or uphill (-).
+@export var tilt_speed_mult: float = 0.5

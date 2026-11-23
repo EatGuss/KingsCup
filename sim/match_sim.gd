@@ -31,7 +31,8 @@ const FINAL_THIRD_X: float = 70.0
 
 ## What changed a player's favour. Indexes favour_gained and favour_lost.
 enum FavourSource {
-	SHORT_PASS, QUICK_PASS, FINAL_THIRD, ASSIST, GOAL, GOAL_MOVE, LONG_BALL, LOST_BALL, FOUL, YELLOW, DRIFT,
+	SHORT_PASS, QUICK_PASS, FINAL_THIRD, ASSIST, GOAL, GOAL_MOVE, LONG_BALL, LOST_BALL, FOUL, YELLOW, CLEAN_TACKLE,
+	INTERCEPTION, DRIFT,
 }
 
 var tick: int = 0
@@ -49,11 +50,22 @@ var favour_gained: Array[PackedFloat64Array] = []
 var favour_lost: Array[PackedFloat64Array] = []
 ## Favour that would have applied but didn't (lost ball while a Wretch), indexed like favour_lost. Read-only.
 var favour_skipped: Array[PackedFloat64Array] = []
+## The pitch's slope, from -pupil_count to +pupil_count; follows pupils on home - pupils on away with a lag of
+## tilt_lag_seconds. Read-only; downhill_x() turns it into a direction.
+var tilt: float = 0.0
 
 var _balance: BalanceData
 var _tackle_cooldown_ticks: int
 var _quick_pass_ticks: int
 var _favour_drift_ticks: int
+var _wretch_drift_ticks: int
+var _retarget_ticks: int
+var _tilt_lag_ticks: int
+## Pupils locked on each team; the rest are wandering.
+var _pupils: Array[int] = [0, 0]
+var _tilt_target: int = 0
+## Tilt change per tick, set so the gap to a new target closes in tilt_lag_seconds.
+var _tilt_rate: float = 0.0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _events: Array[MatchEvent] = []
 var _on_pitch_ids: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
@@ -84,6 +96,9 @@ func _init(match_seed: int, balance: BalanceData) -> void:
 	_tackle_cooldown_ticks = SimTime.seconds_to_ticks(balance.tackle_cooldown_seconds)
 	_quick_pass_ticks = SimTime.seconds_to_ticks(balance.quick_pass_seconds)
 	_favour_drift_ticks = SimTime.seconds_to_ticks(balance.favour_drift_seconds)
+	_wretch_drift_ticks = SimTime.seconds_to_ticks(balance.wretch_drift_seconds)
+	_retarget_ticks = maxi(1, SimTime.seconds_to_ticks(balance.pupil_retarget_seconds))
+	_tilt_lag_ticks = maxi(1, SimTime.seconds_to_ticks(balance.tilt_lag_seconds))
 	var zeros := PackedFloat64Array()
 	zeros.resize(FavourSource.size())
 	favour_gained = [zeros.duplicate(), zeros.duplicate()]
@@ -92,7 +107,7 @@ func _init(match_seed: int, balance: BalanceData) -> void:
 	_rng.seed = match_seed
 	for team in 2:
 		for i in SQUAD_SIZE:
-			var p := PlayerState.new(players.size(), team, balance.wretch_attr_mult)
+			var p := PlayerState.new(players.size(), team, balance)
 			if i < STARTERS:
 				p.on_pitch = true
 				p.is_keeper = i == 0
@@ -115,8 +130,11 @@ func step() -> Array[MatchEvent]:
 	if tick == SimTime.HALFTIME_TICK:
 		_emit(MatchEvent.Kind.HALFTIME)
 		_kickoff(1 - _first_kickoff_team)
-	if _favour_drift_ticks > 0 and tick > 0 and tick % _favour_drift_ticks == 0:
+	if tick > 0:
 		_drift_favour()
+	if tick % SimTime.HALFTIME_TICK % _retarget_ticks == 0:  # each half's kickoff, then every retarget interval
+		_retarget_pupils()
+	tilt = move_toward(tilt, _tilt_target, _tilt_rate)
 	if tick != _restart_tick:
 		_decide()
 	if tick != _restart_tick:  # a goal inside _decide() restarts play mid-tick
@@ -145,6 +163,18 @@ func possession_team() -> int:
 ## kickoffs. Read-only.
 func pass_chain(team: int) -> int:
 	return _chain[team]
+
+
+## Pupils locked on `team` right now. Read-only.
+func pupils_on(team: int) -> int:
+	return _pupils[team]
+
+
+## The slope along world x, -1..1: positive runs downhill toward x = 105, and 1 is full tilt. The pitch slopes down
+## toward the goal of the team with fewer pupils. Read-only.
+func downhill_x() -> float:
+	# tilt > 0: home has more pupils, so it runs down to the goal away defends, which is the one home attacks.
+	return attack_dir(0) * tilt / maxi(1, _balance.pupil_count)
 
 
 ## +1 if `team` attacks towards x = 105 this half, -1 if towards x = 0.
@@ -399,6 +429,8 @@ func _move_speed(p: PlayerState) -> float:
 	var speed := lerpf(b.player_speed_min, b.player_speed_max, p.attr(PlayerState.Attr.PACE) / 100.0)
 	if p.id == ball.holder_id:
 		speed *= b.dribble_speed_factor
+	# Faster running downhill, slower uphill: the share of his movement along the slope, times its steepness.
+	speed *= 1.0 + b.tilt_speed_mult * p.position.direction_to(p.target).x * downhill_x()
 	return speed
 
 
@@ -423,6 +455,7 @@ func _resolve_tackle() -> void:
 	_emit(MatchEvent.Kind.TACKLE, tk.id, {"won": won})
 	if won:
 		_add_favour(h, _balance.favour_lost_ball, FavourSource.LOST_BALL)
+		_add_favour(tk, _balance.favour_clean_tackle, FavourSource.CLEAN_TACKLE)
 		_give_ball(tk)
 	else:
 		tk.tackle_ready_tick = tick + _tackle_cooldown_ticks + 1
@@ -442,13 +475,14 @@ func _foul(tk: PlayerState, h: PlayerState) -> void:
 	_emit(MatchEvent.Kind.CARD, tk.id, {"color": "yellow"})
 	_add_favour(tk, b.favour_yellow, FavourSource.YELLOW)
 	if tk.yellow_cards >= 2:
-		_emit(MatchEvent.Kind.CARD, tk.id, {"color": "red"})
 		_send_off(tk)
 
 
 ## Red card: `p` leaves the pitch for the rest of the match, parked by his bench, and his team plays on a player
 ## short. He fouled, so his team isn't in possession and he's not the holder, passer or receiver.
 func _send_off(p: PlayerState) -> void:
+	_lose_grace(p)  # before the red, so no event names him after it
+	_emit(MatchEvent.Kind.CARD, p.id, {"color": "red"})
 	p.on_pitch = false
 	p.role = PlayerState.Role.SUPPORT
 	# shortcut: a sent-off keeper isn't replaced, and _keeper_of() falls back to the first on-pitch player; put an
@@ -477,6 +511,7 @@ func _update_ball() -> void:
 		else:
 			ball.position += ball.velocity
 	else:
+		ball.velocity.x += _balance.tilt_ball_accel * downhill_x()  # a loose ball rolls downhill
 		ball.position += ball.velocity
 		ball.velocity *= _balance.ball_friction
 
@@ -533,8 +568,10 @@ func _win_loose_ball(p: PlayerState) -> void:
 		_last_complete_receiver = p.id
 	_emit(kind, p.id, data)
 	var b := _balance
-	if kind == MatchEvent.Kind.INTERCEPT and passer >= 0:
-		_add_favour(players[passer], b.favour_lost_ball, FavourSource.LOST_BALL)
+	if kind == MatchEvent.Kind.INTERCEPT:
+		if passer >= 0:
+			_add_favour(players[passer], b.favour_lost_ball, FavourSource.LOST_BALL)
+		_add_favour(p, b.favour_interception, FavourSource.INTERCEPTION)
 	elif kind == MatchEvent.Kind.PASS_COMPLETE:
 		var pp := players[passer]
 		if data["distance"] <= b.short_pass_max:
@@ -598,21 +635,88 @@ func _add_favour(p: PlayerState, amount: float, source: FavourSource) -> void:
 	else:
 		favour_lost[p.team][source] += applied
 	if not p.is_wretch and p.favour <= _balance.wretch_threshold:
-		p.is_wretch = true
+		p.wretch_part = _rng.randi_range(PlayerState.WretchPart.HEAD, PlayerState.WretchPart.LEGS) \
+				as PlayerState.WretchPart
 		# TODO: seal his skills once skills exist.
-		_emit(MatchEvent.Kind.WRETCHED, p.id)
+		_emit(MatchEvent.Kind.WRETCHED, p.id, {"part": p.wretch_part})
+		_lose_grace(p)
 	elif p.is_wretch and p.favour >= _balance.redeem_threshold:
-		p.is_wretch = false
+		p.wretch_part = PlayerState.WretchPart.NONE
 		_emit(MatchEvent.Kind.REDEEMED, p.id)
 
 
-## Every on-pitch player's favour moves favour_drift_amount back toward neutral.
+## Called every tick: on-pitch players whose drift interval (wretch_drift_seconds for a Wretch, favour_drift_seconds
+## otherwise) is up move favour_drift_amount back toward neutral.
 func _drift_favour() -> void:
 	for t in 2:
 		for id: int in _on_pitch_ids[t]:
 			var p := players[id]
+			var every := _wretch_drift_ticks if p.is_wretch else _favour_drift_ticks
+			if every <= 0 or tick % every != 0:
+				continue
 			var drifted := move_toward(p.favour, PlayerState.FAVOUR_NEUTRAL, _balance.favour_drift_amount)
 			_add_favour(p, drifted - p.favour, FavourSource.DRIFT)
+
+
+## Points the pupils at the pupil_count most-favoured eligible players: on the pitch, not a Wretch, above neutral
+## favour. On a tie the player already Graced keeps his pupil, then an _rng roll decides, then id. Pupils with nobody
+## eligible wander.
+func _retarget_pupils() -> void:
+	var candidates: Array[PlayerState] = []
+	var roll := {}
+	for t in 2:
+		for id: int in _on_pitch_ids[t]:
+			var p := players[id]
+			if not p.is_wretch and p.favour > PlayerState.FAVOUR_NEUTRAL:
+				candidates.append(p)
+				roll[id] = _rng.randi()
+	candidates.sort_custom(func(a: PlayerState, b: PlayerState) -> bool:
+		if a.favour != b.favour:
+			return a.favour > b.favour
+		if a.is_graced != b.is_graced:
+			return a.is_graced
+		if roll[a.id] != roll[b.id]:
+			return roll[a.id] < roll[b.id]
+		return a.id < b.id)
+	var chosen := {}
+	for i in mini(_balance.pupil_count, candidates.size()):
+		chosen[candidates[i].id] = true
+	for t in 2:
+		for id: int in _on_pitch_ids[t]:
+			_set_graced(players[id], chosen.has(id))
+	_update_split()
+
+
+## Grace on or off, with a GRACED/UNGRACED event when it changes. Call _update_split() afterwards.
+func _set_graced(p: PlayerState, on: bool) -> void:
+	if p.is_graced == on:
+		return
+	p.is_graced = on
+	_emit(MatchEvent.Kind.GRACED if on else MatchEvent.Kind.UNGRACED, p.id)
+
+
+## A Graced player who becomes a Wretch or is sent off loses his pupil at once; it wanders until the next retarget.
+func _lose_grace(p: PlayerState) -> void:
+	if p.is_graced:
+		_set_graced(p, false)
+		_update_split()
+
+
+## Recounts the pupils on each team and retargets the tilt when the difference changes.
+func _update_split() -> void:
+	var count: Array[int] = [0, 0]
+	for t in 2:
+		for id: int in _on_pitch_ids[t]:
+			count[t] += int(players[id].is_graced)
+	if count == _pupils:
+		return
+	_pupils = count
+	_emit(MatchEvent.Kind.PUPILS_CHANGED, -1, {"home": count[0], "away": count[1]})
+	var target := count[0] - count[1]
+	if target != _tilt_target:
+		_tilt_target = target
+		_tilt_rate = absf(target - tilt) / _tilt_lag_ticks
+		_emit(MatchEvent.Kind.TILT_CHANGED, -1, {"target": target})
 
 
 ## Off-pitch spot number `slot` along `team`'s bench, just outside the touchline.
