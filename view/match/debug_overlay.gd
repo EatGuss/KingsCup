@@ -1,6 +1,6 @@
 extends Node2D
-## F1 debug overlay, drawn over the parent MatchView: each player's target and role, a ring on a holder still taking
-## his first touch, the offside line of the team in possession, the defending back line, the pass aim in flight with
+## F1 debug overlay, drawn over the parent MatchView: each player's target, role and favour (W and a ring for a
+## Wretch), a ring on a holder still taking his first touch, the offside line of the team in possession, the defending back line, the pass aim in flight with
 ## its error, and the holder's scored options this tick.
 ## Reads sim state only.
 
@@ -13,6 +13,8 @@ const CHOSEN_COLOR: Color = Color(0.3, 1.0, 0.3)
 const OPTION_COLOR: Color = Color(0.7, 0.7, 0.7, 0.8)
 const CONTROL_COLOR: Color = Color(0.3, 0.9, 1.0, 0.9)
 const ERROR_COLOR: Color = Color(1.0, 0.25, 0.25, 0.9)
+const FAVOUR_COLOR: Color = Color(1.0, 1.0, 1.0, 0.8)
+const WRETCH_COLOR: Color = Color(0.75, 0.3, 1.0)
 
 @onready var _view: MatchView = get_parent() as MatchView
 
@@ -37,6 +39,13 @@ func _draw() -> void:
 		draw_string(font, at + Vector2(4.0, -4.0), ROLE_LETTERS[p.role], HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE)
 		if p.id == sim.ball.holder_id and sim.tick < p.controlling_until_tick:
 			draw_arc(at, MatchView.PLAYER_RADIUS + 3.0, 0.0, TAU, 16, CONTROL_COLOR)  # first touch, can't decide yet
+		var favour := "%d" % roundi(p.favour)
+		var favour_color := FAVOUR_COLOR
+		if p.is_wretch:
+			draw_arc(at, MatchView.PLAYER_RADIUS + 5.0, 0.0, TAU, 16, WRETCH_COLOR)
+			favour = "W" + favour
+			favour_color = WRETCH_COLOR
+		draw_string(font, at + Vector2(-5.0, 12.0), favour, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, favour_color)
 
 	var team := sim.possession_team()
 	if team >= 0:

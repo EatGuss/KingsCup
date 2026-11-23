@@ -26,6 +26,13 @@ const SPACE_PROBES: Array[Vector2] = [
 const BENCH_Y: float = -5.0
 const BENCH_X_START: float = 30.0
 const BENCH_X_STEP: float = 3.0
+## Attack-frame x where the final third starts.
+const FINAL_THIRD_X: float = 70.0
+
+## What changed a player's favour. Indexes favour_gained and favour_lost.
+enum FavourSource {
+	SHORT_PASS, QUICK_PASS, FINAL_THIRD, ASSIST, GOAL, GOAL_MOVE, LONG_BALL, LOST_BALL, FOUL, YELLOW, DRIFT,
+}
 
 var tick: int = 0
 var score: Array[int] = [0, 0]
@@ -36,9 +43,15 @@ var ball: BallState = BallState.new()
 ## Keys: holder, choice, pass_targets {id: score}, pass_aims {id: Vector2 aim, through-ball lead included},
 ## pass_to (the chosen pass's receiver, -1 unless choice is "pass"), plus shoot and dribble when they were options.
 var last_decision: Dictionary = {}
+## Favour actually applied this match (after clamping), indexed [team][FavourSource]: gains (positive) and losses
+## (negative). Read-only.
+var favour_gained: Array[PackedFloat64Array] = []
+var favour_lost: Array[PackedFloat64Array] = []
 
 var _balance: BalanceData
 var _tackle_cooldown_ticks: int
+var _quick_pass_ticks: int
+var _favour_drift_ticks: int
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _events: Array[MatchEvent] = []
 var _on_pitch_ids: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
@@ -67,10 +80,16 @@ var _release_tick: int = -1
 func _init(match_seed: int, balance: BalanceData) -> void:
 	_balance = balance
 	_tackle_cooldown_ticks = SimTime.seconds_to_ticks(balance.tackle_cooldown_seconds)
+	_quick_pass_ticks = SimTime.seconds_to_ticks(balance.quick_pass_seconds)
+	_favour_drift_ticks = SimTime.seconds_to_ticks(balance.favour_drift_seconds)
+	var zeros := PackedFloat64Array()
+	zeros.resize(FavourSource.size())
+	favour_gained = [zeros.duplicate(), zeros.duplicate()]
+	favour_lost = [zeros.duplicate(), zeros.duplicate()]
 	_rng.seed = match_seed
 	for team in 2:
 		for i in SQUAD_SIZE:
-			var p := PlayerState.new(players.size(), team)
+			var p := PlayerState.new(players.size(), team, balance.wretch_attr_mult)
 			if i < STARTERS:
 				p.on_pitch = true
 				p.is_keeper = i == 0
@@ -78,8 +97,7 @@ func _init(match_seed: int, balance: BalanceData) -> void:
 				p.is_back_line = i in BACK_LINE_SLOTS
 				p.home_position = FORMATION_442[i]
 			else:
-				var x := BENCH_X_START + (i - STARTERS) * BENCH_X_STEP
-				p.position = Vector2(x if team == 0 else PITCH_SIZE.x - x, BENCH_Y)
+				p.position = _bench_spot(team, i - STARTERS)
 				p.target = p.position
 			players.append(p)
 	_rebuild_on_pitch()
@@ -94,6 +112,8 @@ func step() -> Array[MatchEvent]:
 	if tick == SimTime.HALFTIME_TICK:
 		_emit(MatchEvent.Kind.HALFTIME)
 		_kickoff(1 - _first_kickoff_team)
+	if _favour_drift_ticks > 0 and tick > 0 and tick % _favour_drift_ticks == 0:
+		_drift_favour()
 	if tick != _restart_tick:
 		_decide()
 	if tick != _restart_tick:  # a goal inside _decide() restarts play mid-tick
@@ -227,6 +247,8 @@ func _pass(h: PlayerState, t: PlayerState, aim: Vector2, through: bool) -> void:
 		err *= b.pressure_error_mult
 	var actual := h.position + (aim - h.position).rotated(err)
 	_emit(MatchEvent.Kind.PASS, h.id, {"to": t.id, "distance": dist, "through": through, "error": err})
+	if dist >= b.long_ball_min:
+		_add_favour(h, b.favour_long_ball, FavourSource.LONG_BALL)
 	_passer_id = h.id
 	_pass_receiver_id = t.id
 	_pass_origin = h.position
@@ -254,8 +276,14 @@ func _shoot(h: PlayerState, dist: float) -> void:
 	_emit(MatchEvent.Kind.SHOT, h.id, {"goal": goal, "on_target": on_target, "distance": dist})
 	if goal:
 		var assist := _last_complete_passer if _last_complete_receiver == h.id else -1
-		_emit(MatchEvent.Kind.GOAL, h.id, {"chain": _chain[h.team], "assist_id": assist})
+		var chain := _chain[h.team]
+		_emit(MatchEvent.Kind.GOAL, h.id, {"chain": chain, "assist_id": assist})
 		score[h.team] += 1
+		_add_favour(h, b.favour_goal, FavourSource.GOAL)
+		if chain >= b.goal_move_passes:
+			_add_favour(h, b.favour_goal_move, FavourSource.GOAL_MOVE)
+		if assist >= 0:
+			_add_favour(players[assist], b.favour_assist, FavourSource.ASSIST)
 		_kickoff(1 - h.team)
 	else:
 		_give_ball(_keeper_of(1 - h.team))
@@ -391,9 +419,41 @@ func _resolve_tackle() -> void:
 	var won := _rng.randf() < _balance.tackle_base_chance * tk.attr(PlayerState.Attr.TACKLING) / resist
 	_emit(MatchEvent.Kind.TACKLE, tk.id, {"won": won})
 	if won:
+		_add_favour(h, _balance.favour_lost_ball, FavourSource.LOST_BALL)
 		_give_ball(tk)
 	else:
 		tk.tackle_ready_tick = tick + _tackle_cooldown_ticks + 1
+		if _rng.randf() < _balance.foul_chance:
+			_foul(tk, h)
+
+
+## `tk` fouled `h` with a failed tackle: a favour penalty, maybe a yellow, and a second yellow sends him off.
+func _foul(tk: PlayerState, h: PlayerState) -> void:
+	var b := _balance
+	# shortcut: no free kicks; the fouled holder plays on. Add free kicks with set pieces.
+	_emit(MatchEvent.Kind.FOUL, tk.id, {"victim": h.id})
+	_add_favour(tk, b.favour_foul, FavourSource.FOUL)
+	if _rng.randf() >= b.yellow_chance:
+		return
+	tk.yellow_cards += 1
+	_emit(MatchEvent.Kind.CARD, tk.id, {"color": "yellow"})
+	_add_favour(tk, b.favour_yellow, FavourSource.YELLOW)
+	if tk.yellow_cards >= 2:
+		_emit(MatchEvent.Kind.CARD, tk.id, {"color": "red"})
+		_send_off(tk)
+
+
+## Red card: `p` leaves the pitch for the rest of the match, parked by his bench, and his team plays on a player
+## short. He fouled, so his team isn't in possession and he's not the holder, passer or receiver.
+func _send_off(p: PlayerState) -> void:
+	p.on_pitch = false
+	p.role = PlayerState.Role.SUPPORT
+	# shortcut: a sent-off keeper isn't replaced, and _keeper_of() falls back to the first on-pitch player; put an
+	# outfield player in goal once substitutions exist.
+	p.position = _bench_spot(p.team, SQUAD_SIZE - STARTERS)  # just past the last bench player
+	p.velocity = Vector2.ZERO
+	p.target = p.position
+	_rebuild_on_pitch()
 
 
 ## Moves the ball one tick: glued to the holder, or rolling loose and contested.
@@ -469,6 +529,17 @@ func _win_loose_ball(p: PlayerState) -> void:
 		_last_complete_passer = passer
 		_last_complete_receiver = p.id
 	_emit(kind, p.id, data)
+	var b := _balance
+	if kind == MatchEvent.Kind.INTERCEPT and passer >= 0:
+		_add_favour(players[passer], b.favour_lost_ball, FavourSource.LOST_BALL)
+	elif kind == MatchEvent.Kind.PASS_COMPLETE:
+		var pp := players[passer]
+		if data["distance"] <= b.short_pass_max:
+			_add_favour(pp, b.favour_short_pass, FavourSource.SHORT_PASS)
+		if data["ticks_held"] <= _quick_pass_ticks:
+			_add_favour(pp, b.favour_quick_pass, FavourSource.QUICK_PASS)
+		if _to_frame(p.team, p.position).x >= FINAL_THIRD_X:
+			_add_favour(pp, b.favour_final_third, FavourSource.FINAL_THIRD)
 
 
 ## Puts the ball at `p`'s feet. A change of team resets the losing side's pass chain and the assist record.
@@ -508,6 +579,40 @@ func _kickoff(team: int) -> void:
 	_give_ball(kicker)
 	_restart_tick = tick
 	_emit(MatchEvent.Kind.KICKOFF, kicker.id)
+
+
+## Changes `p`'s favour by `amount` (clamped to 0-100), tallies what actually changed under `source`, and turns him
+## into a Wretch, or back, when he crosses a threshold.
+func _add_favour(p: PlayerState, amount: float, source: FavourSource) -> void:
+	var before := p.favour
+	p.favour = clampf(before + amount, 0.0, 100.0)
+	var applied := p.favour - before
+	if applied > 0.0:
+		favour_gained[p.team][source] += applied
+	else:
+		favour_lost[p.team][source] += applied
+	if not p.is_wretch and p.favour <= _balance.wretch_threshold:
+		p.is_wretch = true
+		# TODO: seal his skills once skills exist.
+		_emit(MatchEvent.Kind.WRETCHED, p.id)
+	elif p.is_wretch and p.favour >= _balance.redeem_threshold:
+		p.is_wretch = false
+		_emit(MatchEvent.Kind.REDEEMED, p.id)
+
+
+## Every on-pitch player's favour moves favour_drift_amount back toward neutral.
+func _drift_favour() -> void:
+	for t in 2:
+		for id: int in _on_pitch_ids[t]:
+			var p := players[id]
+			var drifted := move_toward(p.favour, PlayerState.FAVOUR_NEUTRAL, _balance.favour_drift_amount)
+			_add_favour(p, drifted - p.favour, FavourSource.DRIFT)
+
+
+## Off-pitch spot number `slot` along `team`'s bench, just outside the touchline.
+func _bench_spot(team: int, slot: int) -> Vector2:
+	var x := BENCH_X_START + slot * BENCH_X_STEP
+	return Vector2(x if team == 0 else PITCH_SIZE.x - x, BENCH_Y)
 
 
 func _rebuild_on_pitch() -> void:

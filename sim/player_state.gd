@@ -8,6 +8,8 @@ enum Attr { PACE, STRENGTH, PASSING, VISION, FINISHING, TACKLING, STAMINA }
 enum Role { SUPPORT, PRESS, MAKING_RUN }
 
 const ATTR_AVERAGE: float = 50.0
+## Favour every player starts a match at, and drifts back toward.
+const FAVOUR_NEUTRAL: float = 50.0
 
 var id: int
 var team: int
@@ -30,13 +32,21 @@ var tackle_ready_tick: int = 0
 ## First tick this player may decide again after gaining the ball; he's controlling it (first touch) while
 ## tick < this. Read-only for views and the overlay.
 var controlling_until_tick: int = 0
+## The Eye's opinion of him, 0-100.
+var favour: float = FAVOUR_NEUTRAL
+## Twisted by the Eye: his favour fell to wretch_threshold, and attr() is scaled down until he's redeemed.
+var is_wretch: bool = false
+var yellow_cards: int = 0
 ## Base attribute values (1-100), indexed by Attr. Read them through attr().
 var base_attrs: PackedInt32Array = PackedInt32Array()
 
+var _wretch_attr_mult: float
 
-func _init(p_id: int, p_team: int) -> void:
+
+func _init(p_id: int, p_team: int, wretch_attr_mult: float) -> void:
 	id = p_id
 	team = p_team
+	_wretch_attr_mult = wretch_attr_mult
 	# shortcut: identical average players; take stats from data/species/ once species exist.
 	base_attrs.resize(Attr.size())
 	base_attrs.fill(int(ATTR_AVERAGE))
@@ -44,4 +54,4 @@ func _init(p_id: int, p_team: int) -> void:
 
 ## Current value of attribute `a`. The single place Wretch, Grace and shout modifiers will apply.
 func attr(a: Attr) -> int:
-	return base_attrs[a]
+	return roundi(base_attrs[a] * _wretch_attr_mult) if is_wretch else base_attrs[a]

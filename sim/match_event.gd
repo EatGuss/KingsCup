@@ -12,6 +12,10 @@ enum Kind {
 	SHOT,
 	GOAL,
 	OUT,
+	FOUL,  ## player_id fouled data["victim"]
+	CARD,  ## data["color"] is "yellow" or "red"; a second yellow emits a yellow, then a red
+	WRETCHED,  ## favour fell to wretch_threshold
+	REDEEMED,  ## a Wretch's favour climbed back to redeem_threshold
 	HALFTIME,
 	FULL_TIME,
 }

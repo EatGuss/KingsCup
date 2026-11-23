@@ -55,6 +55,10 @@ extends Resource
 @export var tackle_base_chance: float = 0.2
 ## Real seconds a beaten tackler must wait before trying again.
 @export var tackle_cooldown_seconds: float = 1.0
+## Chance a failed tackle is a foul.
+@export var foul_chance: float = 0.25
+## Chance a foul is a yellow card; a second yellow is a red.
+@export var yellow_chance: float = 0.3
 @export var shoot_range: float = 28.0
 ## Shot quality is (1 - distance/shoot_range) * finishing/50; below this, shooting isn't considered.
 @export var shot_min_quality: float = 0.25
@@ -80,3 +84,34 @@ extends Resource
 @export var lane_norm: float = 5.0
 ## Distance to the nearest opponent at which a dribbler has full space.
 @export var dribble_space_norm: float = 10.0
+
+@export_group("Favour")
+# Favour points (0-100 scale) added to the player responsible. Penalties are negative.
+## Completed pass of at most short_pass_max metres, to the passer.
+@export var favour_short_pass: float = 1.0
+@export var short_pass_max: float = 20.0
+## Extra on any completed pass released within quick_pass_seconds of receiving, to the passer.
+@export var favour_quick_pass: float = 1.0
+@export var quick_pass_seconds: float = 1.0
+## Completed pass whose receiver is in the final third, to the passer.
+@export var favour_final_third: float = 2.0
+@export var favour_assist: float = 5.0
+@export var favour_goal: float = 6.0
+## Extra to the scorer when the move had at least goal_move_passes completed passes.
+@export var favour_goal_move: float = 4.0
+@export var goal_move_passes: int = 5
+## Any pass of at least long_ball_min metres, to the passer.
+@export var favour_long_ball: float = -2.0
+@export var long_ball_min: float = 30.0
+## Pass intercepted (to the passer) or ball tackled away (to the holder).
+@export var favour_lost_ball: float = -6.0
+@export var favour_foul: float = -5.0
+@export var favour_yellow: float = -10.0
+## Every favour_drift_seconds, each on-pitch player's favour moves this much toward 50.
+@export var favour_drift_amount: float = 1.0
+@export var favour_drift_seconds: float = 30.0
+## At or below this favour a player becomes a Wretch; at or above redeem_threshold a Wretch returns to normal.
+@export var wretch_threshold: float = 15.0
+@export var redeem_threshold: float = 40.0
+## A Wretch's attributes are his base values times this.
+@export var wretch_attr_mult: float = 0.6
