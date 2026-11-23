@@ -31,11 +31,13 @@ func _process(_delta: float) -> bool:
 	_frame += 1
 	if _frame == 1:
 		_press(KEY_3)
+		_check_corners()
 	if _restart_frame < 0:
 		var downhill := _view.sim.downhill_x()
 		if absf(downhill) > 0.05:  # the end the ball rolls toward sits lower on screen
-			var drop := (_view.transform * _view.to_screen(Vector2(MatchSim.PITCH_SIZE.x, 0.0))).y \
-					- (_view.transform * _view.to_screen(Vector2.ZERO)).y
+			# The drawn angle lags the sim (and is on the old side just after halftime): check where it's heading.
+			var t := _view.pitch_transform(_view.target_tilt_angle())
+			var drop := (t * _view.to_screen(Vector2(MatchSim.PITCH_SIZE.x, 0.0))).y - (t * _view.to_screen(Vector2.ZERO)).y
 			_check(signf(drop) == signf(downhill), "pitch tilts the wrong way: downhill %+.2f, +x end drop %+.1f px"
 					% [downhill, drop])
 		if not _view.sim.is_finished() and _frame < MAX_MATCH_FRAMES:
@@ -57,6 +59,18 @@ func _process(_delta: float) -> bool:
 	print("view smoke: FAIL" if _failed else "view smoke: OK")
 	quit(1 if _failed else 0)
 	return true
+
+
+## At full tilt either way, all four pitch corners (where a ball on a corner flag sits) are inside the viewport.
+func _check_corners() -> void:
+	var screen := Rect2(0.0, 0.0, ProjectSettings.get_setting("display/window/size/viewport_width"),
+			ProjectSettings.get_setting("display/window/size/viewport_height"))
+	var size := MatchSim.PITCH_SIZE
+	for angle: float in [deg_to_rad(MatchView.MAX_TILT_DEGREES), -deg_to_rad(MatchView.MAX_TILT_DEGREES)]:
+		var t := _view.pitch_transform(angle)
+		for corner: Vector2 in [Vector2.ZERO, Vector2(size.x, 0.0), Vector2(0.0, size.y), size]:
+			var at := t * _view.to_screen(corner)
+			_check(screen.has_point(at), "corner %s at %+.0f deg is off screen at %s" % [corner, rad_to_deg(angle), at])
 
 
 func _press(key: Key) -> void:

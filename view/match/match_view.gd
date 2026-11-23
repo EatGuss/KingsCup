@@ -10,7 +10,8 @@ const TICK_LENGTH: float = 1.0 / SimTime.TICK_RATE
 ## After a long frame hitch, skip ahead instead of running a burst of ticks.
 const MAX_TICKS_PER_FRAME: int = 8
 const SPEED_ACTIONS: Dictionary = {"speed_1x": 1, "speed_2x": 2, "speed_4x": 4}
-const PX_PER_M: float = 5.0
+## Fits the pitch rotated by MAX_TILT_DEGREES into 640x360: at 10 deg its bounding box is 115.2 x 85.2 m, so <= 4.22.
+const PX_PER_M: float = 4.0
 # Placeholder look until sprites exist: sizes in pixels, pitch markings in metres.
 const PLAYER_RADIUS: float = 4.0
 const BALL_RADIUS: float = 1.5
@@ -27,7 +28,9 @@ const GOAL_FONT_SIZE: int = 48
 const LABEL_FONT_SIZE: int = 10
 const BANNER_COLOR: Color = Color(1.0, 0.9, 0.3)
 ## Pitch rotation at full tilt (one team holding every pupil), with the downhill end lower on screen.
-const MAX_TILT_DEGREES: float = 5.0
+const MAX_TILT_DEGREES: float = 10.0
+## Time constant, in real seconds, of the drawn tilt chasing the sim's; it hides the 4 Hz tick steps.
+const TILT_SMOOTH_SECONDS: float = 0.15
 
 var sim: MatchSim
 var match_seed: int = DEFAULT_SEED
@@ -45,6 +48,8 @@ var _prev_ball: Vector2
 var _curr_ball: Vector2
 ## The GOAL! banner shows until sim.tick passes this: the goal's pause.
 var _goal_until_tick: int = -1
+## The pitch rotation drawn this frame, in radians; eases toward target_tilt_angle().
+var _tilt_angle: float = 0.0
 
 @onready var _hud: Label = $HUD/Label
 
@@ -86,11 +91,22 @@ func _process(delta: float) -> void:
 	var state := "FT" if sim.is_finished() else ("paused" if _paused else "%dx" % _speed)
 	_hud.text = "%d - %d   %d'   pupils %d : %d   seed %d   %s" % [
 		sim.score[0], sim.score[1], minute, sim.pupils_on(0), sim.pupils_on(1), match_seed, state]
-	# downhill_x() is the tilt normalised to full tilt, signed toward +x; positive rotation is clockwise, so +x drops.
-	var angle := deg_to_rad(MAX_TILT_DEGREES) * sim.downhill_x()
-	var pivot := to_screen(MatchSim.CENTRE)
-	transform = Transform2D(angle, pivot - pivot.rotated(angle))  # rotate about the pitch centre
+	_tilt_angle = lerpf(target_tilt_angle(), _tilt_angle, exp(-delta / TILT_SMOOTH_SECONDS))  # real time, any speed
+	transform = pitch_transform(_tilt_angle)
 	queue_redraw()
+
+
+## The pitch rotation the sim's tilt asks for, in radians. downhill_x() is the tilt normalised to full tilt and signed
+## toward +x; the square root makes the usual small tilts visible. Positive is clockwise on screen, so the +x end drops.
+func target_tilt_angle() -> float:
+	var d := sim.downhill_x()
+	return deg_to_rad(MAX_TILT_DEGREES) * signf(d) * sqrt(absf(d))
+
+
+## This node's transform for the pitch rotated by `angle` radians about its centre.
+func pitch_transform(angle: float) -> Transform2D:
+	var pivot := to_screen(MatchSim.CENTRE)
+	return Transform2D(angle, pivot - pivot.rotated(angle))
 
 
 ## Pitch metres to this node's pixels.
