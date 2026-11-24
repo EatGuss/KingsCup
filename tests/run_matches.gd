@@ -66,6 +66,12 @@ func _init() -> void:
 	var restarts: Array[int] = [0, 0, 0, 0, 0, 0]  # by MatchSim.RestartKind
 	var dead_ticks := 0
 	var set_piece_holds := 0
+	var ko_live := 0
+	var ko_choice := {"pass": 0, "dribble": 0, "shoot": 0, "hold": 0}
+	var ko_to_support := 0
+	var stoppage: Array[int] = [0, 0]  # ticks past the whistle, by half
+	var capped: Array[int] = [0, 0]  # halves that ran the full max_stoppage_seconds
+	var max_stoppage := SimTime.seconds_to_ticks(balance.max_stoppage_seconds)
 	var gained := PackedFloat64Array()  # [team * sources + source], summed over matches
 	var lost := PackedFloat64Array()
 	var skipped := PackedFloat64Array()
@@ -114,6 +120,13 @@ func _init() -> void:
 			restarts[k] += r["restarts"][k]
 		dead_ticks += r["dead_ticks"]
 		set_piece_holds += r["set_piece_holds"]
+		ko_live += r["ko_live"]
+		ko_to_support += r["ko_to_support"]
+		for choice: String in ko_choice:
+			ko_choice[choice] += r["ko_choice"][choice]
+		for h in 2:
+			stoppage[h] += r["stoppage"][h]
+			capped[h] += int(r["stoppage"][h] >= max_stoppage)
 
 	var n := float(maxi(matches, 1))
 	var held := float(maxi(possession[0] + possession[1], 1))
@@ -131,7 +144,14 @@ func _init() -> void:
 		restarts[MatchSim.RestartKind.KICKOFF] / n, restarts[MatchSim.RestartKind.THROW_IN] / n,
 		restarts[MatchSim.RestartKind.GOAL_KICK] / n, restarts[MatchSim.RestartKind.CORNER] / n,
 		restarts[MatchSim.RestartKind.FREE_KICK] / n])
-	print("throw-ins and corners held at go-live for want of a legal option: %d" % set_piece_holds)
+	print("throw-ins, corners and kick-offs held at go-live for want of a legal option: %d" % set_piece_holds)
+	print("match length: avg %.1f ticks (regulation %d) | stoppage avg %.2f s / %.2f s, capped %.1f%% / %.1f%% (1st / 2nd half)"
+			% [ticks / n, SimTime.TICKS_PER_MATCH, stoppage[0] / n / SimTime.TICK_RATE, stoppage[1] / n / SimTime.TICK_RATE,
+			100.0 * capped[0] / n, 100.0 * capped[1] / n])
+	var ko := float(maxi(ko_live, 1))
+	print("kick-offs: first pass to the support player %.1f%% | taker's go-live choice: pass %.1f%%, dribble %.1f%%, shoot %.1f%%, hold %.1f%%"
+			% [100.0 * ko_to_support / ko, 100.0 * ko_choice["pass"] / ko, 100.0 * ko_choice["dribble"] / ko,
+			100.0 * ko_choice["shoot"] / ko, 100.0 * ko_choice["hold"] / ko])
 	print("pass completion: %.1f%%  (%.1f passes per match, %.1f through balls)" % [
 		100.0 * completes / maxi(passes, 1), passes / n, through / n])
 	print("intercepted on release tick: %.1f%%" % (100.0 * release_intercepts / maxi(passes, 1)))
@@ -227,6 +247,15 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 	# The shot in flight: the shooting team (-1 if none) and what its rolls said ("goal", "saved" or "wide").
 	var shot_team := -1
 	var shot_outcome := ""
+	# Kickoffs gone live, the taker's choice there, and whether the first pass after it went to the support player.
+	var ko_live := 0
+	var ko_choice := {"pass": 0, "dribble": 0, "shoot": 0, "hold": 0}
+	var ko_to_support := 0
+	var ko_support := -1
+	var ko_pending := false
+	# Ticks each half ran past its whistle.
+	var stoppage: Array[int] = [0, 0]
+	var halftime_tick := -1
 	var trace: Array = []
 	while not sim.is_finished():
 		var tacklers := {}
@@ -259,22 +288,26 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 			dead = false
 			live_taker = pending_taker
 			live_kind = pending_kind
+			if live_kind == MatchSim.RestartKind.KICKOFF:
+				ko_live += 1
+				ko_choice[sim.last_decision["choice"]] += 1
+				ko_pending = true
 		for e in events:
 			trace.append_array([e.kind, e.tick, e.player_id])
 			_check_ids(sim, e, sent_off, red_now)
 			var kind_name: String = MatchEvent.Kind.keys()[e.kind]
 			if dead and e.kind in PLAY_KINDS:
 				_fail("seed %d tick %d: %s while the ball was dead" % [match_seed, e.tick, kind_name])
-			# Every shot ends exactly once, as its rolls said, unless a half ends first.
+			# Every shot ends exactly once, as its rolls said; a half never ends with one in flight (full time is
+			# checked after the tick, since a save on the last tick shows only then).
 			if shot_team >= 0:
 				var outcome := ""
 				if e.kind == MatchEvent.Kind.GOAL:
 					outcome = "goal"
 				elif e.kind == MatchEvent.Kind.RESTART and e.data["kind"] == MatchSim.RestartKind.GOAL_KICK:
 					outcome = "wide"
-				elif e.kind == MatchEvent.Kind.HALFTIME or e.kind == MatchEvent.Kind.FULL_TIME:
-					shot_team = -1
-				elif e.kind in PLAY_KINDS or e.kind == MatchEvent.Kind.RESTART or e.kind == MatchEvent.Kind.KICKOFF:
+				elif e.kind in PLAY_KINDS or e.kind == MatchEvent.Kind.RESTART or e.kind == MatchEvent.Kind.KICKOFF \
+						or e.kind == MatchEvent.Kind.HALFTIME:
 					_fail("seed %d tick %d: %s while a shot was in flight" % [match_seed, e.tick, kind_name])
 				if outcome != "":
 					if outcome != shot_outcome:
@@ -290,9 +323,17 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 					pending_taker = e.player_id
 					pending_team = sim.players[e.player_id].team
 					pending_kind = MatchSim.RestartKind.KICKOFF
+					ko_pending = false
+					ko_support = sim.kickoff_support_id  # nothing restarts again in a tick that places the ball
+				MatchEvent.Kind.HALFTIME:
+					halftime_tick = e.tick
+					stoppage[0] = e.tick - SimTime.TICKS_PER_HALF
+				MatchEvent.Kind.FULL_TIME:
+					stoppage[1] = e.tick + 1 - (halftime_tick + SimTime.TICKS_PER_HALF)
 				MatchEvent.Kind.RESTART:
 					restarts[e.data["kind"]] += 1
 					dead = true
+					ko_pending = false
 					pending_taker = e.player_id
 					pending_team = e.data["team"]
 					pending_kind = e.data["kind"]
@@ -312,6 +353,9 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 					passed = true
 					if e.player_id == live_taker:
 						live_pass = e.data["distance"]
+					if ko_pending:
+						ko_to_support += int(e.data["to"] == ko_support)
+						ko_pending = false
 					through += int(e.data["through"])
 					forward_to_forward += int(sim.players[e.player_id].is_runner and sim.players[e.data["to"]].is_runner)
 				MatchEvent.Kind.PASS_COMPLETE:
@@ -361,8 +405,10 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 				_fail("seed %d tick %d: shot rolled %s but player %d has the ball" % [
 					match_seed, sim.tick - 1, shot_outcome, sim.ball.holder_id])
 			shot_team = -1
-		# A throw-in or corner is passed (a throw-in within throw_range), or held only when nothing is in range.
-		if live_kind == MatchSim.RestartKind.THROW_IN or live_kind == MatchSim.RestartKind.CORNER:
+		if shot_team >= 0 and sim.is_finished():
+			_fail("seed %d tick %d: full time while a shot was in flight" % [match_seed, sim.tick - 1])
+		# A throw-in, corner or kickoff is passed (a throw-in within throw_range), or held only when nothing is in range.
+		if live_kind in [MatchSim.RestartKind.THROW_IN, MatchSim.RestartKind.CORNER, MatchSim.RestartKind.KICKOFF]:
 			var d := sim.last_decision
 			if d["choice"] == "hold" and (d["pass_targets"] as Dictionary).is_empty():
 				set_piece_holds += 1
@@ -442,6 +488,10 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 		trace.append(p.favour)
 	trace.append(sim.tilt)
 	return {
+		"ko_live": ko_live,
+		"ko_choice": ko_choice,
+		"ko_to_support": ko_to_support,
+		"stoppage": stoppage,
 		"restarts": restarts,
 		"dead_ticks": dead_ticks,
 		"set_piece_holds": set_piece_holds,

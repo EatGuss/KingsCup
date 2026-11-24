@@ -54,9 +54,9 @@ func _init() -> void:
 					completes_to_runner += 1
 				elif e.kind == MatchEvent.Kind.KICKOFF:
 					restarted = true
-			# Skip ticks whose positions no longer match the decision: a goal's kickoff resets everyone, and at
-			# halftime the ends have already swapped.
-			if restarted or sim.tick == SimTime.HALFTIME_TICK:
+			# Skip ticks whose positions no longer match the decision: a kickoff (after a goal, or at halftime, when
+			# the ends swap) resets everyone.
+			if restarted:
 				continue
 			var d: Dictionary = sim.last_decision
 			var targets: Dictionary = d.get("pass_targets", {})

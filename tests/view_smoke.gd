@@ -3,7 +3,7 @@ extends SceneTree
 ## the Input Map keys, and plays a whole match at 4x with the overlay drawing every frame. Exit code 1 on failure.
 ## godot_console --headless --fixed-fps 60 --script res://tests/view_smoke.gd
 
-const MAX_MATCH_FRAMES: int = 3700  # 960 ticks at 4x and 60 fps take 3600 frames
+const MAX_MATCH_FRAMES: int = 3900  # 960 ticks plus up to ~50 of stoppage, at 4x and 60 fps: 3.75 frames a tick
 const PAUSED_FRAMES: int = 30
 
 var _view: MatchView

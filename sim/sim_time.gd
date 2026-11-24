@@ -3,8 +3,9 @@ extends RefCounted
 ## Tick constants and conversion from real seconds (how data stores durations) to sim ticks.
 
 const TICK_RATE: int = 4
+## Regulation length; each half can run on for stoppage (max_stoppage_seconds), so a match is a little longer.
 const TICKS_PER_MATCH: int = 960
-const HALFTIME_TICK: int = 480
+const TICKS_PER_HALF: int = 480
 const MATCH_SECONDS_PER_TICK: float = 5.625
 
 

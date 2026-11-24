@@ -29,6 +29,8 @@ var is_keeper: bool = false
 var is_runner: bool = false
 ## Part of the back line, which holds at defensive_line_min when defending.
 var is_back_line: bool = false
+## Part of the midfield line.
+var is_midfield: bool = false
 var on_pitch: bool = false
 ## Set each tick for on-pitch players.
 var role: Role = Role.SUPPORT

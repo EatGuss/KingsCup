@@ -81,6 +81,10 @@ extends Resource
 @export var throw_in_distance: float = 2.0
 ## Real seconds a restart taker with no legal option holds the ball before he may play on normally.
 @export var set_piece_hold_seconds: float = 2.0
+## How far behind the ball a central midfielder stands at a kickoff, so the taker has a short pass.
+@export var kickoff_support_distance: float = 6.0
+## Real seconds a half may run past its whistle while the ball is live, waiting for it to go dead.
+@export var max_stoppage_seconds: float = 5.0
 
 @export_group("Decisions")
 ## Max random bonus added to each option's score.

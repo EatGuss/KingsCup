@@ -18,6 +18,8 @@ const FORMATION_442: Array[Vector2] = [
 const FORWARD_SLOTS: Array[int] = [9, 10]
 # shortcut: the four DEF slots are the back line; formation data will mark back-line slots.
 const BACK_LINE_SLOTS: Array[int] = [1, 2, 3, 4]
+# shortcut: the four MID slots are the midfield line; formation data will mark midfield slots.
+const MIDFIELD_SLOTS: Array[int] = [5, 6, 7, 8]
 ## Unit offsets (attack frame) checked around a spot when looking for space; scaled by space_probe.
 const SPACE_PROBES: Array[Vector2] = [
 	Vector2(0, 0), Vector2(0, 1), Vector2(0, -1), Vector2(1, 0), Vector2(1, 1), Vector2(1, -1),
@@ -64,6 +66,9 @@ var favour_skipped: Array[PackedFloat64Array] = []
 ## The pitch's slope, from -pupil_count to +pupil_count; follows pupils on home - pupils on away with a lag of
 ## tilt_lag_seconds. Read-only; downhill_x() turns it into a direction.
 var tilt: float = 0.0
+## The midfielder who stands kickoff_support_distance behind the ball for the latest kickoff, until the next
+## restart; -1 after any other restart (or if the team has no midfielder left). Read-only.
+var kickoff_support_id: int = -1
 
 var _balance: BalanceData
 var _tackle_cooldown_ticks: int
@@ -75,6 +80,12 @@ var _tilt_lag_ticks: int
 var _goal_pause_ticks: int
 var _restart_pause_ticks: int
 var _set_piece_hold_ticks: int
+var _max_stoppage_ticks: int
+var _second_half: bool = false
+var _finished: bool = false
+var _half_start_tick: int = 0
+## The current half's regulation end; it runs on past this while the ball is live (see _half_over()).
+var _whistle_tick: int = SimTime.TICKS_PER_HALF
 ## Pupils locked on each team; the rest are wandering.
 var _pupils: Array[int] = [0, 0]
 var _tilt_target: int = 0
@@ -130,6 +141,7 @@ func _init(match_seed: int, balance: BalanceData) -> void:
 	_goal_pause_ticks = SimTime.seconds_to_ticks(balance.goal_pause_seconds)
 	_restart_pause_ticks = SimTime.seconds_to_ticks(balance.restart_pause_seconds)
 	_set_piece_hold_ticks = SimTime.seconds_to_ticks(balance.set_piece_hold_seconds)
+	_max_stoppage_ticks = SimTime.seconds_to_ticks(balance.max_stoppage_seconds)
 	var zeros := PackedFloat64Array()
 	zeros.resize(FavourSource.size())
 	favour_gained = [zeros.duplicate(), zeros.duplicate()]
@@ -144,6 +156,7 @@ func _init(match_seed: int, balance: BalanceData) -> void:
 				p.is_keeper = i == 0
 				p.is_runner = i in FORWARD_SLOTS
 				p.is_back_line = i in BACK_LINE_SLOTS
+				p.is_midfield = i in MIDFIELD_SLOTS
 				p.home_position = FORMATION_442[i]
 			else:
 				p.position = _bench_spot(team, i - STARTERS)
@@ -156,15 +169,19 @@ func _init(match_seed: int, balance: BalanceData) -> void:
 ## Advances exactly one tick and returns the events from it.
 ## While dead_ball nobody decides, tackles or contests the ball; players walk to their restart spots and the clock runs.
 ## A restart going live hands the taker the ball at the start of the tick, and he plays it that tick.
+## Each half lasts TICKS_PER_HALF ticks, then runs on while the ball is live (see _half_over()).
 func step() -> Array[MatchEvent]:
 	assert(not is_finished(), "step() called after full time")
 	last_decision = {}
-	if tick == SimTime.HALFTIME_TICK:
+	if not _second_half and _half_over(tick):
 		_emit(MatchEvent.Kind.HALFTIME)
+		_second_half = true  # before the kickoff, which places everyone for the new ends
+		_half_start_tick = tick
+		_whistle_tick = tick + SimTime.TICKS_PER_HALF
 		_kickoff(1 - _first_kickoff_team)
 	if tick > 0:
 		_drift_favour()
-	if tick % SimTime.HALFTIME_TICK % _retarget_ticks == 0:  # each half's kickoff, then every retarget interval
+	if (tick - _half_start_tick) % _retarget_ticks == 0:  # each half's kickoff, then every retarget interval
 		_retarget_pupils()
 	tilt = move_toward(tilt, _tilt_target, _tilt_rate)
 	if dead_ball:
@@ -178,17 +195,18 @@ func step() -> Array[MatchEvent]:
 		_update_ball()
 	if dead_ball and _place_tick < 0 and _live_tick < 0 and players[_restart_taker].position == _restart_spot:
 		_live_tick = tick + _restart_pause_ticks  # the taker is on the ball: play restarts restart_pause_seconds on
-	if tick == SimTime.TICKS_PER_MATCH - 1:
+	if _second_half and _half_over(tick + 1):
 		_emit(MatchEvent.Kind.FULL_TIME)
+		_finished = true
 	tick += 1
 	var out := _events
 	_events = []
 	return out
 
 
-## True once all ticks have been played.
+## True once the FULL_TIME event has been returned.
 func is_finished() -> bool:
-	return tick >= SimTime.TICKS_PER_MATCH
+	return _finished
 
 
 ## The team in possession: whoever last gained the ball, kept while it's loose (a pass in flight, a rebound); at a
@@ -218,7 +236,13 @@ func downhill_x() -> float:
 ## +1 if `team` attacks towards x = 105 this half, -1 if towards x = 0.
 func attack_dir(team: int) -> float:
 	var first_half := 1.0 if team == 0 else -1.0
-	return first_half if tick < SimTime.HALFTIME_TICK else -first_half
+	return -first_half if _second_half else first_half
+
+
+## Whether the current half is over before tick `at`: its regulation time is up, no shot is in flight, and the ball is
+## dead or stoppage has run max_stoppage_seconds.
+func _half_over(at: int) -> bool:
+	return at >= _whistle_tick and _shooter_id < 0 and (dead_ball or at >= _whistle_tick + _max_stoppage_ticks)
 
 
 func _decide() -> void:
@@ -228,9 +252,9 @@ func _decide() -> void:
 	var b := _balance
 	var h := players[ball.holder_id]
 	var goal_dist := h.position.distance_to(_goal_for(h.team))
-	# Set pieces: a throw-in or corner can only be passed, a free kick passed or shot.
+	# Set pieces: a throw-in, corner or kickoff can only be passed, a free kick passed or shot.
 	var set_piece := _set_piece_kind(h)
-	var pass_only := set_piece == RestartKind.THROW_IN or set_piece == RestartKind.CORNER
+	var pass_only := set_piece in [RestartKind.THROW_IN, RestartKind.CORNER, RestartKind.KICKOFF]
 
 	var shoot := -INF
 	var quality := (1.0 - goal_dist / b.shoot_range) * _attr_ratio(h, PlayerState.Attr.FINISHING)
@@ -471,11 +495,27 @@ func _keep_off(target: Vector2, min_dist: float) -> Vector2:
 	return (_restart_spot + away.normalized() * min_dist).clamp(Vector2.ZERO, PITCH_SIZE)
 
 
-## `p`'s kickoff spot in world coordinates: his formation slot, kept in his own half.
+## `p`'s kickoff spot in world coordinates: his formation slot, kept in his own half; the kickoff's support player
+## stands kickoff_support_distance behind the ball instead.
 func _kickoff_spot(p: PlayerState) -> Vector2:
+	if p.id == kickoff_support_id:
+		return _to_frame(p.team, Vector2(CENTRE.x - _balance.kickoff_support_distance, CENTRE.y))
 	var slot := p.home_position
 	slot.x = minf(slot.x, CENTRE.x)
 	return _to_frame(p.team, slot)
+
+
+## `team`'s on-pitch midfielder whose slot is nearest the middle of the pitch (ties to the lower id), or -1.
+func _kickoff_supporter(team: int) -> int:
+	var best_id := -1
+	var best_d := INF
+	for id: int in _on_pitch_ids[team]:
+		var p := players[id]
+		var d := absf(p.home_position.y - CENTRE.y)
+		if p.is_midfield and d < best_d:
+			best_d = d
+			best_id = id
+	return best_id
 
 
 ## Formation slot shifted towards the ball, pushed up when the team has possession, in p's attack frame.
@@ -752,16 +792,16 @@ func _set_possession(team: int) -> void:
 ## Match start and halftime: everyone is placed on their kickoff spot at once, and `team` kicks off once the
 ## restart pause is over.
 func _kickoff(team: int) -> void:
+	var kicker := players[_most_advanced(team)]
+	_begin_restart(RestartKind.KICKOFF, team, CENTRE, kicker.id)  # first, so the support player is known
 	for t in 2:
 		for id: int in _on_pitch_ids[t]:
 			var p := players[id]
 			p.position = _kickoff_spot(p)
 			p.velocity = Vector2.ZERO
 			p.target = p.position
-	var kicker := players[_most_advanced(team)]
 	kicker.position = CENTRE
 	kicker.target = CENTRE
-	_begin_restart(RestartKind.KICKOFF, team, CENTRE, kicker.id)
 
 
 ## Stops play for a `kind` restart by `team` from `spot`, taken by `taker_id`. The ball goes to the spot at
@@ -783,6 +823,7 @@ func _begin_restart(kind: RestartKind, team: int, spot: Vector2, taker_id: int, 
 	_chain = [0, 0]
 	_last_complete_passer = -1
 	_last_complete_receiver = -1
+	kickoff_support_id = _kickoff_supporter(team) if kind == RestartKind.KICKOFF else -1
 	if kind == RestartKind.KICKOFF:
 		_possession_team = -1  # so runs reset even if the same team kicks off
 	_set_possession(team)
