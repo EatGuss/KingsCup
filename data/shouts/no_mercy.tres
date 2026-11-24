@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="ShoutData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/shout_data.gd" id="1_w30bd"]
+
+[resource]
+script = ExtResource("1_w30bd")
+id = "no_mercy"
+display_name = "No Mercy"
+hype_cost = 2
+attr_deltas = Dictionary[int, int]({
+1: 5,
+6: 5
+})
+duration_seconds = 15.0
+cooldown_seconds = 60.0

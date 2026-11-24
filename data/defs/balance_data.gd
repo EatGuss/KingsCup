@@ -86,6 +86,21 @@ extends Resource
 ## Real seconds a half may run past its whistle while the ball is live, waiting for it to go dead.
 @export var max_stoppage_seconds: float = 5.0
 
+@export_group("Hype")
+# Hype a team earns, times its manager's hype_gain_mult. It resets to 0 at halftime, and conceding halves it.
+@export var hype_max: int = 10
+## Won tackle or interception.
+@export var hype_won_ball: int = 1
+## Completed pass whose receiver is in the final third.
+@export var hype_final_third_pass: int = 1
+## Shot on target, at release; goals included.
+@export var hype_shot_on_target: int = 2
+## Shot saved by the keeper (the sim has no rebounds, so every save is clean).
+@export var hype_save: int = 2
+# shortcut: unused until skills exist; award it when a skill fires.
+@export var hype_skill: int = 2
+@export var hype_goal: int = 5
+
 @export_group("Decisions")
 ## Max random bonus added to each option's score.
 @export var decision_noise: float = 0.15

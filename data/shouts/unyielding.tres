@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="ShoutData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/shout_data.gd" id="1_2tupf"]
+
+[resource]
+script = ExtResource("1_2tupf")
+id = "unyielding"
+display_name = "Unyielding"
+hype_cost = 4
+attr_deltas = Dictionary[int, int]({
+1: 10
+})
+duration_seconds = 12.0
+cooldown_seconds = 0.0
+once_per_half = true

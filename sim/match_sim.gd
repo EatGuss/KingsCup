@@ -1,7 +1,7 @@
 class_name MatchSim
 extends RefCounted
 ## Deterministic match simulation with no scene tree. Call step() once per tick until is_finished().
-## Same seed + same BalanceData = same match.
+## Same seed + same BalanceData + same managers + same fire_shout() calls = same match.
 
 const PITCH_SIZE: Vector2 = Vector2(105.0, 68.0)
 const CENTRE: Vector2 = Vector2(52.5, 34.0)
@@ -35,6 +35,8 @@ const SIX_YARD_DEPTH: float = 5.5
 ## Cosmetic: how far past the goal line a shot's flight ends, and how wide of the post a miss crosses it.
 const SHOT_PAST_LINE: float = 1.0
 const SHOT_MISS_WIDE: float = 1.0
+## A manager carries this many shouts into a match.
+const SHOUT_SLOTS: int = 3
 
 ## What changed a player's favour. Indexes favour_gained and favour_lost.
 enum FavourSource {
@@ -42,6 +44,15 @@ enum FavourSource {
 	INTERCEPTION, DRIFT,
 }
 enum RestartKind { NONE, KICKOFF, THROW_IN, GOAL_KICK, CORNER, FREE_KICK }
+
+
+## A shout in effect: fired by `team`, buffing `targets` (fixed when it fired) until tick `ends_tick`. Read-only.
+class ActiveShout:
+	var team: int
+	var shout: ShoutData
+	var targets: PackedInt32Array
+	var ends_tick: int
+
 
 var tick: int = 0
 ## True while play is stopped: through a goal's pause, and from a stoppage until its restart is taken. Nobody decides,
@@ -69,6 +80,10 @@ var tilt: float = 0.0
 ## The midfielder who stands kickoff_support_distance behind the ball for the latest kickoff, until the next
 ## restart; -1 after any other restart (or if the team has no midfielder left). Read-only.
 var kickoff_support_id: int = -1
+## Shouts in effect, oldest first. Read-only.
+var active_shouts: Array[ActiveShout] = []
+## Hype actually earned this match (after the hype_max cap), indexed [team][half]. Read-only.
+var hype_earned: Array[PackedFloat64Array] = [PackedFloat64Array([0.0, 0.0]), PackedFloat64Array([0.0, 0.0])]
 
 var _balance: BalanceData
 var _tackle_cooldown_ticks: int
@@ -86,6 +101,14 @@ var _finished: bool = false
 var _half_start_tick: int = 0
 ## The current half's regulation end; it runs on past this while the ball is live (see _half_over()).
 var _whistle_tick: int = SimTime.TICKS_PER_HALF
+## Each team's manager, or null (no shouts, x1 hype).
+var _managers: Array[ManagerData] = [null, null]
+## Hype by team. A float so hype_gain_mult isn't lost to rounding on +1 events; hype() floors it.
+var _hype: PackedFloat64Array = PackedFloat64Array([0.0, 0.0])
+# Per shout slot, indexed team * SHOUT_SLOTS + slot: first tick it may fire again, and 1 once a once-per-half shout
+# has fired this half.
+var _shout_ready_tick: PackedInt32Array = PackedInt32Array([0, 0, 0, 0, 0, 0])
+var _shout_spent: PackedByteArray = PackedByteArray([0, 0, 0, 0, 0, 0])
 ## Pupils locked on each team; the rest are wandering.
 var _pupils: Array[int] = [0, 0]
 var _tilt_target: int = 0
@@ -129,9 +152,12 @@ var _release_tick: int = -1
 
 
 ## Builds both 18-player squads (11 starters in a 4-4-2, 7 on the bench) and lines up the opening kickoff.
+## `managers` gives each team (home, away) its shouts and hype_gain_mult; leave it empty for no shouts and x1 hype.
 ## The KICKOFF event comes back from the first step().
-func _init(match_seed: int, balance: BalanceData) -> void:
+func _init(match_seed: int, balance: BalanceData, managers: Array[ManagerData] = []) -> void:
 	_balance = balance
+	for t in mini(managers.size(), 2):
+		_managers[t] = managers[t]
 	_tackle_cooldown_ticks = SimTime.seconds_to_ticks(balance.tackle_cooldown_seconds)
 	_quick_pass_ticks = SimTime.seconds_to_ticks(balance.quick_pass_seconds)
 	_favour_drift_ticks = SimTime.seconds_to_ticks(balance.favour_drift_seconds)
@@ -178,7 +204,10 @@ func step() -> Array[MatchEvent]:
 		_second_half = true  # before the kickoff, which places everyone for the new ends
 		_half_start_tick = tick
 		_whistle_tick = tick + SimTime.TICKS_PER_HALF
+		_hype.fill(0.0)  # hype doesn't carry across halftime; running shouts and cooldowns do
+		_shout_spent.fill(0)
 		_kickoff(1 - _first_kickoff_team)
+	_expire_shouts()
 	if tick > 0:
 		_drift_favour()
 	if (tick - _half_start_tick) % _retarget_ticks == 0:  # each half's kickoff, then every retarget interval
@@ -224,6 +253,55 @@ func pass_chain(team: int) -> int:
 ## Pupils locked on `team` right now. Read-only.
 func pupils_on(team: int) -> int:
 	return _pupils[team]
+
+
+## `team`'s hype, 0 to hype_max. Read-only.
+func hype(team: int) -> int:
+	return floori(_hype[team])
+
+
+## `team`'s loadout: its manager's shouts by slot, or none without a manager. Read-only.
+func shouts(team: int) -> Array[ShoutData]:
+	var none: Array[ShoutData] = []
+	return _managers[team].shouts if _managers[team] else none
+
+
+## True if `team`'s shout in `slot` exists, is off cooldown and, for a once-per-half shout, hasn't fired this half.
+## Hype isn't considered (see can_fire_shout()).
+func shout_ready(team: int, slot: int) -> bool:
+	var list := shouts(team)
+	if is_finished() or slot < 0 or slot >= mini(list.size(), SHOUT_SLOTS) or list[slot] == null:
+		return false
+	var i := team * SHOUT_SLOTS + slot
+	return tick >= _shout_ready_tick[i] and not (list[slot].once_per_half and _shout_spent[i] == 1)
+
+
+## True if fire_shout(team, slot) would fire: shout_ready() and `team` has the hype to pay for it.
+func can_fire_shout(team: int, slot: int) -> bool:
+	return shout_ready(team, slot) and hype(team) >= shouts(team)[slot].hype_cost
+
+
+## Fires `team`'s shout in `slot`: pays its hype, starts its cooldown, and adds its deltas to its targets (picked now)
+## from the coming tick for its duration. Returns false and changes nothing unless can_fire_shout(). Call it between
+## steps, ball live or dead; the SHOUT_FIRED event comes back from the next step(). The one way in for the view and AI.
+func fire_shout(team: int, slot: int) -> bool:
+	if not can_fire_shout(team, slot):
+		return false
+	var s := shouts(team)[slot]
+	var i := team * SHOUT_SLOTS + slot
+	_hype[team] -= s.hype_cost
+	_shout_ready_tick[i] = tick + SimTime.seconds_to_ticks(s.cooldown_seconds)
+	if s.once_per_half:
+		_shout_spent[i] = 1
+	var active := ActiveShout.new()
+	active.team = team
+	active.shout = s
+	active.targets = _shout_targets(team, s.target)
+	active.ends_tick = tick + SimTime.seconds_to_ticks(s.duration_seconds)
+	active_shouts.append(active)
+	_refresh_shout_bonus()
+	_emit(MatchEvent.Kind.SHOUT_FIRED, -1, {"team": team, "shout": s.id, "targets": active.targets})
+	return true
 
 
 ## The slope along world x, -1..1: positive runs downhill toward x = 105, and 1 is full tilt. The pitch slopes down
@@ -376,6 +454,8 @@ func _shoot(h: PlayerState, dist: float) -> void:
 	var on_target := _rng.randf() < b.shot_on_target_base * _attr_ratio(h, PlayerState.Attr.FINISHING)
 	var goal := on_target and _rng.randf() < b.shot_beat_keeper_base * (1.0 - dist / b.shoot_range)
 	_emit(MatchEvent.Kind.SHOT, h.id, {"goal": goal, "on_target": on_target, "distance": dist})
+	if on_target:
+		_add_hype(h.team, b.hype_shot_on_target)
 	_shooter_id = h.id
 	_shot_goal = goal
 	_shot_on_target = on_target
@@ -415,9 +495,12 @@ func _end_shot(from: Vector2) -> void:
 		if assist >= 0:
 			_add_favour(players[assist], b.favour_assist, FavourSource.ASSIST)
 		var team := 1 - h.team
+		_add_hype(h.team, b.hype_goal)
+		_hype[team] = floorf(_hype[team] / 2.0)  # conceding halves it, rounded down
 		_begin_restart(RestartKind.KICKOFF, team, CENTRE, _most_advanced(team), tick + _goal_pause_ticks)
 	elif _shot_on_target:
 		_give_ball(_keeper_of(1 - h.team))
+		_add_hype(1 - h.team, _balance.hype_save)
 	else:
 		_ball_out(from)
 
@@ -595,10 +678,11 @@ func _resolve_tackle() -> void:
 	if won:
 		_add_favour(h, _balance.favour_lost_ball, FavourSource.LOST_BALL)
 		_add_favour(tk, _balance.favour_clean_tackle, FavourSource.CLEAN_TACKLE)
+		_add_hype(tk.team, _balance.hype_won_ball)
 		_give_ball(tk)
 	else:
 		tk.tackle_ready_tick = tick + _tackle_cooldown_ticks + 1
-		if _rng.randf() < _balance.foul_chance:
+		if _rng.randf() < _balance.foul_chance / _attr_ratio(tk, PlayerState.Attr.DISCIPLINE):  # foul_chance at 50
 			_foul(tk, h)
 			_begin_restart(RestartKind.FREE_KICK, h.team, h.position, _nearest(h.team, h.position, false))
 
@@ -750,6 +834,7 @@ func _win_loose_ball(p: PlayerState) -> void:
 		if passer >= 0:
 			_add_favour(players[passer], b.favour_lost_ball, FavourSource.LOST_BALL)
 		_add_favour(p, b.favour_interception, FavourSource.INTERCEPTION)
+		_add_hype(p.team, b.hype_won_ball)
 	elif kind == MatchEvent.Kind.PASS_COMPLETE:
 		var pp := players[passer]
 		if data["distance"] <= b.short_pass_max:
@@ -758,6 +843,7 @@ func _win_loose_ball(p: PlayerState) -> void:
 			_add_favour(pp, b.favour_quick_pass, FavourSource.QUICK_PASS)
 		if _to_frame(p.team, p.position).x >= FINAL_THIRD_X:
 			_add_favour(pp, b.favour_final_third, FavourSource.FINAL_THIRD)
+			_add_hype(p.team, b.hype_final_third_pass)
 
 
 ## Puts the ball at `p`'s feet and ends any set-piece limits. A change of team resets the losing side's pass chain and
@@ -865,6 +951,70 @@ func _set_piece_kind(h: PlayerState) -> RestartKind:
 	if h.id != _taker_id or tick - _held_since_tick >= _set_piece_hold_ticks:
 		return RestartKind.NONE
 	return _taker_kind
+
+
+## Adds `amount` hype to `team`, times its manager's hype_gain_mult and capped at hype_max, and tallies what applied.
+func _add_hype(team: int, amount: int) -> void:
+	var before := _hype[team]
+	var mult := _managers[team].hype_gain_mult if _managers[team] else 1.0
+	_hype[team] = minf(before + amount * mult, _balance.hype_max)
+	hype_earned[team][int(_second_half)] += _hype[team] - before
+
+
+## Start of each tick: shouts whose time is up end (SHOUT_ENDED, oldest first) and come off their targets.
+func _expire_shouts() -> void:
+	var kept: Array[ActiveShout] = []
+	for a in active_shouts:
+		if tick < a.ends_tick:
+			kept.append(a)
+		else:
+			_emit(MatchEvent.Kind.SHOUT_ENDED, -1, {"team": a.team, "shout": a.shout.id, "targets": a.targets})
+	if kept.size() < active_shouts.size():
+		active_shouts = kept
+		_refresh_shout_bonus()
+
+
+## Sets every player's shout_bonus to the largest delta per attribute among the active shouts on him: shouts on the
+## same attribute don't stack, different attributes do, and a lone negative delta still lands.
+func _refresh_shout_bonus() -> void:
+	var zeros := PackedInt32Array()
+	zeros.resize(PlayerState.Attr.size())
+	var taken := {}  # id * attribute count + attribute: a shout has set it
+	for p in players:
+		p.shout_bonus = zeros.duplicate()  # packed arrays are shared by reference: one each
+	for a in active_shouts:
+		for id: int in a.targets:
+			var b := players[id].shout_bonus
+			for attr: PlayerState.Attr in a.shout.attr_deltas:
+				var d: int = a.shout.attr_deltas[attr]
+				var key := id * PlayerState.Attr.size() + attr
+				if not taken.has(key) or d > b[attr]:
+					b[attr] = d
+					taken[key] = true
+
+
+## The on-pitch players of `team` a shout aimed at `target` lands on. ONE_PLAYER is the most-favoured one (ties to
+## the lower id).
+func _shout_targets(team: int, target: ShoutData.Target) -> PackedInt32Array:
+	var ids := PackedInt32Array()
+	var best := -1
+	for id: int in _on_pitch_ids[team]:
+		var p := players[id]
+		match target:
+			ShoutData.Target.ONE_PLAYER:
+				if best < 0 or p.favour > players[best].favour:
+					best = id
+			ShoutData.Target.LINE_DEFENCE:
+				if p.is_back_line:
+					ids.append(id)
+			ShoutData.Target.LINE_MIDFIELD:
+				if p.is_midfield:
+					ids.append(id)
+			ShoutData.Target.TEAM:
+				ids.append(id)
+	if best >= 0:
+		ids.append(best)
+	return ids
 
 
 ## Changes `p`'s favour by `amount` (clamped to 0-100), tallies what actually changed under `source`, and turns him

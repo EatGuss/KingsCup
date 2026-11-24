@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ManagerData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/manager_data.gd" id="1_v37od"]
+[ext_resource type="Script" path="res://data/defs/shout_data.gd" id="2_bymrm"]
+[ext_resource type="Resource" path="res://data/shouts/precision.tres" id="3_v1xdo"]
+[ext_resource type="Resource" path="res://data/shouts/flowing_shape.tres" id="4_g34y3"]
+[ext_resource type="Resource" path="res://data/shouts/perfect_form.tres" id="5_5c2cf"]
+
+[resource]
+script = ExtResource("1_v37od")
+id = "elf"
+display_name = "Elf"
+shouts = Array[ExtResource("2_bymrm")]([ExtResource("3_v1xdo"), ExtResource("4_g34y3"), ExtResource("5_5c2cf")])

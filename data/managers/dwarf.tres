@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="ManagerData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/manager_data.gd" id="1_octbh"]
+[ext_resource type="Script" path="res://data/defs/shout_data.gd" id="2_20jou"]
+[ext_resource type="Resource" path="res://data/shouts/brace.tres" id="3_ifeqn"]
+[ext_resource type="Resource" path="res://data/shouts/dig_in.tres" id="4_e4hdt"]
+[ext_resource type="Resource" path="res://data/shouts/unyielding.tres" id="5_u1ceo"]
+
+[resource]
+script = ExtResource("1_octbh")
+id = "dwarf"
+display_name = "Dwarf"
+hype_gain_mult = 0.9
+shouts = Array[ExtResource("2_20jou")]([ExtResource("3_ifeqn"), ExtResource("4_e4hdt"), ExtResource("5_u1ceo")])

@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="ShoutData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/shout_data.gd" id="1_pup1s"]
+
+[resource]
+script = ExtResource("1_pup1s")
+id = "flowing_shape"
+display_name = "Flowing Shape"
+hype_cost = 3
+target = 2
+attr_deltas = Dictionary[int, int]({
+2: 5,
+3: 5,
+4: 5
+})
+duration_seconds = 19.0
+cooldown_seconds = 70.0

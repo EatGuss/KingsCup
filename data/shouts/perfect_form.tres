@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="ShoutData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/shout_data.gd" id="1_nng3d"]
+
+[resource]
+script = ExtResource("1_nng3d")
+id = "perfect_form"
+display_name = "Perfect Form"
+hype_cost = 5
+attr_deltas = Dictionary[int, int]({
+2: 12,
+4: 12
+})
+duration_seconds = 10.0
+cooldown_seconds = 0.0
+once_per_half = true

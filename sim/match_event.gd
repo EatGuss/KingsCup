@@ -20,6 +20,8 @@ enum Kind {
 	UNGRACED,  ## player_id's pupil left him
 	PUPILS_CHANGED,  ## data["home"], data["away"]: pupils locked on each team; the rest are wandering
 	TILT_CHANGED,  ## data["target"]: pupils on home - pupils on away, which the tilt now moves toward
+	SHOUT_FIRED,  ## data["team"] fired the shout with id data["shout"] on the players in data["targets"]
+	SHOUT_ENDED,  ## that shout ran out; same data
 	HALFTIME,
 	FULL_TIME,
 }

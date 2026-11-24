@@ -2,7 +2,7 @@ class_name PlayerState
 extends RefCounted
 ## One player's state for a whole match. Written only by MatchSim; views read it.
 
-enum Attr { PACE, STRENGTH, PASSING, VISION, FINISHING, TACKLING, STAMINA }
+enum Attr { PACE, STRENGTH, PASSING, VISION, FINISHING, TACKLING, STAMINA, DISCIPLINE }
 ## What an on-pitch player is doing this tick. SUPPORT: holding shape, carrying or receiving the ball.
 ## PRESS: going after the opponents' ball. MAKING_RUN: running beyond the defence.
 enum Role { SUPPORT, PRESS, MAKING_RUN }
@@ -58,6 +58,9 @@ var is_graced: bool = false
 var yellow_cards: int = 0
 ## Base attribute values (1-100), indexed by Attr. Read them through attr().
 var base_attrs: PackedInt32Array = PackedInt32Array()
+## The strongest active shout delta on each attribute (0 with none; negative for a drawback), indexed by Attr.
+## Written by MatchSim when a shout on him starts or ends. Read-only for views.
+var shout_bonus: PackedInt32Array = PackedInt32Array()
 
 var _balance: BalanceData
 
@@ -69,21 +72,22 @@ func _init(p_id: int, p_team: int, balance: BalanceData) -> void:
 	# shortcut: identical average players; take stats from data/species/ once species exist.
 	base_attrs.resize(Attr.size())
 	base_attrs.fill(int(ATTR_AVERAGE))
+	shout_bonus.resize(Attr.size())
 
 
-## Current value of attribute `a`. The single place Wretch, Grace and shout modifiers will apply.
-## A Wretch can't be Graced, so at most one of the two applies.
+## Current value of attribute `a`. The single place Wretch, Grace and shout modifiers apply.
+## A Wretch can't be Graced, so at most one of those two applies; a shout adds on top of either.
 func attr(a: Attr) -> int:
 	var value := base_attrs[a]
 	if a in WRETCH_PART_ATTRS[wretch_part]:
 		value = roundi(value * _balance.wretch_part_mult)
-	if is_graced and a == _best_base_attr():
+	if is_graced and a == best_base_attr():
 		value += _balance.grace_bonus
-	return clampi(value, 1, 100)
+	return clampi(value + shout_bonus[a], 1, 100)
 
 
-## His highest base attribute; ties go to the earlier Attr.
-func _best_base_attr() -> Attr:
+## His highest base attribute, the one Grace raises; ties go to the earlier Attr.
+func best_base_attr() -> Attr:
 	var best := 0
 	for a in Attr.size():
 		if base_attrs[a] > base_attrs[best]:

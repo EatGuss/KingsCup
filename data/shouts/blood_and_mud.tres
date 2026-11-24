@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="ShoutData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/shout_data.gd" id="1_hradw"]
+
+[resource]
+script = ExtResource("1_hradw")
+id = "blood_and_mud"
+display_name = "Blood and Mud"
+hype_cost = 4
+attr_deltas = Dictionary[int, int]({
+1: 8,
+6: 8,
+7: -5
+})
+duration_seconds = 8.0
+cooldown_seconds = 0.0
+once_per_half = true

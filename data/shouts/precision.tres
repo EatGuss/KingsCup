@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="ShoutData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/shout_data.gd" id="1_g84sh"]
+
+[resource]
+script = ExtResource("1_g84sh")
+id = "precision"
+display_name = "Precision"
+hype_cost = 2
+target = 0
+attr_deltas = Dictionary[int, int]({
+2: 7,
+4: 7
+})
+duration_seconds = 25.0
+cooldown_seconds = 40.0

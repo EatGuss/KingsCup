@@ -1,7 +1,9 @@
 extends SceneTree
 ## Headless batch of matches. Prints averages and fails (exit code 1) on broken invariants.
 ## godot_console --headless --script res://tests/run_matches.gd -- --seed 42 --matches 200
+## Match m is a mirror match: both sides get manager RACES[m % 3], and ShoutAI fires both sides' shouts.
 
+const RACES: Array[String] = ["orc", "elf", "dwarf"]
 const ID_KEYS: Array[String] = ["to", "passer", "receiver", "assist_id", "victim"]
 ## Tolerance when checking the sim's favour tally against the players' actual favour change.
 const TALLY_EPSILON: float = 0.001
@@ -32,6 +34,16 @@ func _init() -> void:
 		return
 	var cooldown := SimTime.seconds_to_ticks(balance.tackle_cooldown_seconds)
 	var sources := MatchSim.FavourSource.size()
+	var managers: Array[ManagerData] = []
+	for race in RACES:
+		managers.append(load("res://data/managers/%s.tres" % race) as ManagerData)
+	var hype_earned: Array[float] = [0.0, 0.0, 0.0, 0.0]  # [team * 2 + half]
+	var hype_spent: Array[int] = [0, 0]
+	var shout_ticks := 0
+	var fired := {}  # shout id -> times fired
+	var race_matches: Array[int] = [0, 0, 0]
+	var race_goals: Array[int] = [0, 0, 0]
+	var race_shots: Array[int] = [0, 0, 0]
 
 	var goals: Array[int] = [0, 0]
 	var possession: Array[int] = [0, 0]
@@ -79,8 +91,18 @@ func _init() -> void:
 	lost.resize(2 * sources)
 	skipped.resize(2 * sources)
 	for m in matches:
-		var r := _run(seed_base + m, balance, cooldown)
+		var race := m % RACES.size()
+		var r := _run(seed_base + m, balance, cooldown, managers[race])
+		race_matches[race] += 1
+		race_goals[race] += r["score"][0] + r["score"][1]
+		race_shots[race] += r["shots"]
+		shout_ticks += r["shout_ticks"]
+		for id: String in r["fired"]:
+			fired[id] = fired.get(id, 0) + r["fired"][id]
 		for t in 2:
+			hype_spent[t] += r["hype_spent"][t]
+			for h in 2:
+				hype_earned[t * 2 + h] += r["hype_earned"][t][h]
 			goals[t] += r["score"][t]
 			possession[t] += r["possession"][t]
 			tackles[t] += r["tackles"][t]
@@ -148,6 +170,22 @@ func _init() -> void:
 	print("match length: avg %.1f ticks (regulation %d) | stoppage avg %.2f s / %.2f s, capped %.1f%% / %.1f%% (1st / 2nd half)"
 			% [ticks / n, SimTime.TICKS_PER_MATCH, stoppage[0] / n / SimTime.TICK_RATE, stoppage[1] / n / SimTime.TICK_RATE,
 			100.0 * capped[0] / n, 100.0 * capped[1] / n])
+	print("hype earned per match: home %.1f / %.1f, away %.1f / %.1f (1st / 2nd half) | spent: home %.1f, away %.1f" % [
+		hype_earned[0] / n, hype_earned[1] / n, hype_earned[2] / n, hype_earned[3] / n, hype_spent[0] / n,
+		hype_spent[1] / n])
+	print("at least one shout active: %.1f%% of ticks" % (100.0 * shout_ticks / maxi(ticks, 1)))
+	var by_race := []
+	for race in RACES.size():
+		var sides := float(maxi(2 * race_matches[race], 1))
+		var row := "%s (%d matches): goals %.2f, shots %.1f | per side:" % [
+			RACES[race], race_matches[race], race_goals[race] / float(maxi(race_matches[race], 1)),
+			race_shots[race] / float(maxi(race_matches[race], 1))]
+		for s in managers[race].shouts:
+			row += " %s %.2f" % [s.id, fired.get(s.id, 0) / sides]
+		by_race.append(row)
+	print("mirror matches by race, shouts fired per side per match:")
+	for row: String in by_race:
+		print("  " + row)
 	var ko := float(maxi(ko_live, 1))
 	print("kick-offs: first pass to the support player %.1f%% | taker's go-live choice: pass %.1f%%, dribble %.1f%%, shoot %.1f%%, hold %.1f%%"
 			% [100.0 * ko_to_support / ko, 100.0 * ko_choice["pass"] / ko, 100.0 * ko_choice["dribble"] / ko,
@@ -191,8 +229,8 @@ func _init() -> void:
 		print(ROW % ([MatchSim.FavourSource.keys()[s].to_lower()] + row))
 	print(ROW % (["total"] + totals))
 
-	var first: int = _run(seed_base, balance, cooldown)["hash"]
-	var second: int = _run(seed_base, balance, cooldown)["hash"]
+	var first: int = _run(seed_base, balance, cooldown, managers[0])["hash"]
+	var second: int = _run(seed_base, balance, cooldown, managers[0])["hash"]
 	if first == second:
 		print("determinism: OK")
 	else:
@@ -200,11 +238,26 @@ func _init() -> void:
 	if not _failed:
 		print("bench / on-pitch / tackle / role / target / flight / first-touch / favour / sent-off / pupil / tilt checks: OK")
 		print("dead-ball / restart-taker / set-piece / shot-outcome / ball-in-play checks: OK")
+		print("hype range / halftime reset / shout legality / buff bound / shout end checks: OK")
 	quit(1 if _failed else 0)
 
 
-func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
-	var sim := MatchSim.new(match_seed, balance)
+func _run(match_seed: int, balance: BalanceData, cooldown: int, manager: ManagerData) -> Dictionary:
+	var mirror: Array[ManagerData] = [manager, manager]
+	var sim := MatchSim.new(match_seed, balance, mirror)
+	var slot_of := {}  # shout id -> loadout slot
+	for slot in manager.shouts.size():
+		slot_of[manager.shouts[slot].id] = slot
+	# The test's own shout bookkeeping, indexed team * SHOUT_SLOTS + slot: last tick fired (-1 never), fired this half.
+	var last_fired: Array[int] = []
+	var fired_this_half: Array[bool] = []
+	last_fired.resize(2 * MatchSim.SHOUT_SLOTS)
+	last_fired.fill(-1)
+	fired_this_half.resize(2 * MatchSim.SHOUT_SLOTS)
+	var shout_ends := {}  # "team:id" -> ticks its running shouts must end on, oldest first
+	var fired := {}  # shout id -> times fired
+	var hype_spent: Array[int] = [0, 0]
+	var shout_ticks := 0
 	var bench := {}  # id -> parked position; sent-off players join when they get their red
 	for p in sim.players:
 		if not p.on_pitch:
@@ -268,8 +321,12 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 		var kickoff := false
 		var passed := false
 		var was_dead := sim.dead_ball
+		var hype_left: Array[int] = [sim.hype(0), sim.hype(1)]  # before the AI pays for anything this tick
+		ShoutAI.act(sim, 0)
+		ShoutAI.act(sim, 1)
 		var events := sim.step()
 		ticks += 1
+		var halftime_now := false
 		# Events up to and including a player's red may name him, though he's off the pitch once the tick ends.
 		var red_now := {}
 		for e in events:
@@ -328,6 +385,37 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 				MatchEvent.Kind.HALFTIME:
 					halftime_tick = e.tick
 					stoppage[0] = e.tick - SimTime.TICKS_PER_HALF
+					halftime_now = true
+					fired_this_half.fill(false)
+				MatchEvent.Kind.SHOUT_FIRED:
+					var team: int = e.data["team"]
+					var id: String = e.data["shout"]
+					var s := manager.shouts[slot_of[id]]
+					var i: int = team * MatchSim.SHOUT_SLOTS + slot_of[id]
+					fired[id] = fired.get(id, 0) + 1
+					hype_spent[team] += s.hype_cost
+					if s.hype_cost > hype_left[team]:
+						_fail("seed %d tick %d: team %d fired %s for %d with %d hype" % [
+							match_seed, e.tick, team, id, s.hype_cost, hype_left[team]])
+					hype_left[team] -= s.hype_cost
+					if last_fired[i] >= 0 and e.tick < last_fired[i] + SimTime.seconds_to_ticks(s.cooldown_seconds):
+						_fail("seed %d tick %d: team %d fired %s on cooldown (last %d)" % [
+							match_seed, e.tick, team, id, last_fired[i]])
+					if s.once_per_half and fired_this_half[i]:
+						_fail("seed %d tick %d: team %d fired %s twice in a half" % [match_seed, e.tick, team, id])
+					last_fired[i] = e.tick
+					fired_this_half[i] = true
+					var key := "%d:%s" % [team, id]
+					if not shout_ends.has(key):
+						shout_ends[key] = []
+					shout_ends[key].append(e.tick + SimTime.seconds_to_ticks(s.duration_seconds))
+				MatchEvent.Kind.SHOUT_ENDED:
+					var key := "%d:%s" % [e.data["team"], e.data["shout"]]
+					var due: Array = shout_ends.get(key, [])
+					if due.is_empty() or due[0] != e.tick:
+						_fail("seed %d tick %d: %s ended, expected %s" % [match_seed, e.tick, key, due])
+					else:
+						due.pop_front()
 				MatchEvent.Kind.FULL_TIME:
 					stoppage[1] = e.tick + 1 - (halftime_tick + SimTime.TICKS_PER_HALF)
 				MatchEvent.Kind.RESTART:
@@ -464,6 +552,28 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 		locked += graced[0] + graced[1]
 		abs_tilt += absf(sim.tilt)
 		one_sided += int(graced[0] == balance.pupil_count or graced[1] == balance.pupil_count)
+		for t in 2:
+			if sim.hype(t) < 0 or sim.hype(t) > balance.hype_max:
+				_fail("seed %d tick %d: team %d hype %d outside 0-%d" % [match_seed, sim.tick, t, sim.hype(t), balance.hype_max])
+			if halftime_now and sim.hype(t) != 0:
+				_fail("seed %d tick %d: team %d hype %d after the halftime kickoff" % [match_seed, sim.tick, t, sim.hype(t)])
+		shout_ticks += int(not sim.active_shouts.is_empty())
+		# Shouts on one attribute don't stack: nobody is above base + Grace + the largest active delta on it.
+		var largest := {}  # id * attribute count + attribute -> largest active delta
+		for a in sim.active_shouts:
+			for id: int in a.targets:
+				for attr: int in a.shout.attr_deltas:
+					var k := id * PlayerState.Attr.size() + attr
+					largest[k] = maxi(largest.get(k, -1000), a.shout.attr_deltas[attr])
+		for p in sim.players:
+			if not p.on_pitch:
+				continue
+			for attr in PlayerState.Attr.size():
+				var grace := balance.grace_bonus if p.is_graced and attr == p.best_base_attr() else 0
+				var bound := clampi(p.base_attrs[attr] + grace + largest.get(p.id * PlayerState.Attr.size() + attr, 0), 1, 100)
+				if p.attr(attr) > bound:
+					_fail("seed %d tick %d: player %d %s %d above %d" % [
+						match_seed, sim.tick, p.id, PlayerState.Attr.keys()[attr], p.attr(attr), bound])
 
 	var ft_avg: Array[float] = [0.0, 0.0]
 	var ft_min: Array[float] = [0.0, 0.0]
@@ -487,7 +597,12 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int) -> Dictionary:
 		trace.append(p.position)
 		trace.append(p.favour)
 	trace.append(sim.tilt)
+	trace.append_array([sim.hype(0), sim.hype(1)])
 	return {
+		"fired": fired,
+		"hype_spent": hype_spent,
+		"hype_earned": sim.hype_earned,
+		"shout_ticks": shout_ticks,
 		"ko_live": ko_live,
 		"ko_choice": ko_choice,
 		"ko_to_support": ko_to_support,

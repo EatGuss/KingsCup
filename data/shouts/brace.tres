@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ShoutData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/shout_data.gd" id="1_mg0bu"]
+
+[resource]
+script = ExtResource("1_mg0bu")
+id = "brace"
+display_name = "Brace"
+target = 1
+attr_deltas = Dictionary[int, int]({
+1: 6
+})
+duration_seconds = 25.0

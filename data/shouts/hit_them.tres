@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="ShoutData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/shout_data.gd" id="1_wyrde"]
+
+[resource]
+script = ExtResource("1_wyrde")
+id = "hit_them"
+display_name = "Hit Them"
+target = 0
+attr_deltas = Dictionary[int, int]({
+1: 6
+})

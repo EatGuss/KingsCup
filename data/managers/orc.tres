@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="ManagerData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/manager_data.gd" id="1_ihal7"]
+[ext_resource type="Script" path="res://data/defs/shout_data.gd" id="2_lpj04"]
+[ext_resource type="Resource" path="res://data/shouts/hit_them.tres" id="3_ul6ot"]
+[ext_resource type="Resource" path="res://data/shouts/no_mercy.tres" id="4_sk6ex"]
+[ext_resource type="Resource" path="res://data/shouts/blood_and_mud.tres" id="5_bux1o"]
+
+[resource]
+script = ExtResource("1_ihal7")
+id = "orc"
+display_name = "Orc"
+hype_gain_mult = 1.2
+shouts = Array[ExtResource("2_lpj04")]([ExtResource("3_ul6ot"), ExtResource("4_sk6ex"), ExtResource("5_bux1o")])
