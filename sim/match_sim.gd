@@ -20,6 +20,9 @@ const FORWARD_SLOTS: Array[int] = [9, 10]
 const BACK_LINE_SLOTS: Array[int] = [1, 2, 3, 4]
 # shortcut: the four MID slots are the midfield line; formation data will mark midfield slots.
 const MIDFIELD_SLOTS: Array[int] = [5, 6, 7, 8]
+# shortcut: a fixed bench of GK, D, D, M, M, F, F (the starter slot whose position each bench player plays); squads
+# from data will set it.
+const BENCH_ROLE_SLOTS: Array[int] = [0, 1, 2, 5, 6, 9, 10]
 ## Unit offsets (attack frame) checked around a spot when looking for space; scaled by space_probe.
 const SPACE_PROBES: Array[Vector2] = [
 	Vector2(0, 0), Vector2(0, 1), Vector2(0, -1), Vector2(1, 0), Vector2(1, 1), Vector2(1, -1),
@@ -109,6 +112,13 @@ var _hype: PackedFloat64Array = PackedFloat64Array([0.0, 0.0])
 # has fired this half.
 var _shout_ready_tick: PackedInt32Array = PackedInt32Array([0, 0, 0, 0, 0, 0])
 var _shout_spent: PackedByteArray = PackedByteArray([0, 0, 0, 0, 0, 0])
+## Substitutions waiting for the next dead ball, per team: {"out": id, "in": id}, in queue order.
+var _sub_queue: Array[Array] = [[], []]
+var _subs_made: Array[int] = [0, 0]
+## In-play windows used; the halftime window doesn't count.
+var _windows_used: Array[int] = [0, 0]
+## From HALFTIME until the second-half kickoff is taken: substitutions then use no window.
+var _halftime_window: bool = false
 ## Pupils locked on each team; the rest are wandering.
 var _pupils: Array[int] = [0, 0]
 var _tilt_target: int = 0
@@ -177,13 +187,16 @@ func _init(match_seed: int, balance: BalanceData, managers: Array[ManagerData] =
 	for team in 2:
 		for i in SQUAD_SIZE:
 			var p := PlayerState.new(players.size(), team, balance)
+			# A starter's own slot; a bench player's natural position, until he comes on in someone else's.
+			var s := i if i < STARTERS else BENCH_ROLE_SLOTS[i - STARTERS]
+			p.is_keeper = s == 0
+			p.is_runner = s in FORWARD_SLOTS
+			p.is_back_line = s in BACK_LINE_SLOTS
+			p.is_midfield = s in MIDFIELD_SLOTS
+			p.home_position = FORMATION_442[s]
 			if i < STARTERS:
 				p.on_pitch = true
-				p.is_keeper = i == 0
-				p.is_runner = i in FORWARD_SLOTS
-				p.is_back_line = i in BACK_LINE_SLOTS
-				p.is_midfield = i in MIDFIELD_SLOTS
-				p.home_position = FORMATION_442[i]
+				p.slot = i
 			else:
 				p.position = _bench_spot(team, i - STARTERS)
 				p.target = p.position
@@ -206,6 +219,7 @@ func step() -> Array[MatchEvent]:
 		_whistle_tick = tick + SimTime.TICKS_PER_HALF
 		_hype.fill(0.0)  # hype doesn't carry across halftime; running shouts and cooldowns do
 		_shout_spent.fill(0)
+		_halftime_window = true
 		_kickoff(1 - _first_kickoff_team)
 	_expire_shouts()
 	if tick > 0:
@@ -224,6 +238,8 @@ func step() -> Array[MatchEvent]:
 		_update_ball()
 	if dead_ball and _place_tick < 0 and _live_tick < 0 and players[_restart_taker].position == _restart_spot:
 		_live_tick = tick + _restart_pause_ticks  # the taker is on the ball: play restarts restart_pause_seconds on
+	if dead_ball and not _half_over(tick + 1):  # the stoppage that ends the first half leaves them for halftime
+		_apply_substitutions()
 	if _second_half and _half_over(tick + 1):
 		_emit(MatchEvent.Kind.FULL_TIME)
 		_finished = true
@@ -279,6 +295,65 @@ func shout_ready(team: int, slot: int) -> bool:
 ## True if fire_shout(team, slot) would fire: shout_ready() and `team` has the hype to pay for it.
 func can_fire_shout(team: int, slot: int) -> bool:
 	return shout_ready(team, slot) and hype(team) >= shouts(team)[slot].hype_cost
+
+
+## Queues `in_id` (on `team`'s bench) to replace `out_id` (on its pitch). Everything queued goes on together at the
+## end of the next dead-ball tick and uses one of sub_windows in-play windows, or none from HALFTIME until the
+## second-half kickoff is taken. Returns false and changes nothing if either player isn't eligible (a sent-off or
+## substituted player never comes back on), either is already queued, subs_per_match would be exceeded, or no window
+## can come any more. The one way in for the view and AI, like fire_shout(); the SUBSTITUTION event comes when it applies.
+func queue_substitution(team: int, out_id: int, in_id: int) -> bool:
+	if is_finished() or out_id < 0 or out_id >= players.size() or in_id < 0 or in_id >= players.size():
+		return false
+	var p_out := players[out_id]
+	var p_in := players[in_id]
+	if p_out.team != team or not p_out.on_pitch:
+		return false
+	if p_in.team != team or p_in.on_pitch or p_in.is_sent_off or p_in.is_subbed_off:
+		return false
+	for q: Dictionary in _sub_queue[team]:
+		if q["out"] == out_id or q["in"] == in_id:
+			return false
+	if _subs_made[team] + _sub_queue[team].size() >= _balance.subs_per_match:
+		return false
+	if _second_half and not _halftime_window and _windows_used[team] >= _balance.sub_windows:
+		return false  # before halftime a queue with no window left waits for the free one
+	_sub_queue[team].append({"out": out_id, "in": in_id})
+	return true
+
+
+## `team`'s queued substitutions, in queue order: [{"out": id, "in": id}, ...]. A copy; read-only.
+func queued_substitutions(team: int) -> Array:
+	return _sub_queue[team].duplicate(true)
+
+
+## Takes `out_id`'s queued substitution off `team`'s queue. Returns false if he wasn't queued.
+func cancel_substitution(team: int, out_id: int) -> bool:
+	for i in _sub_queue[team].size():
+		if _sub_queue[team][i]["out"] == out_id:
+			_sub_queue[team].remove_at(i)
+			return true
+	return false
+
+
+## Substitutions `team` has made this match. Read-only.
+func subs_made(team: int) -> int:
+	return _subs_made[team]
+
+
+## In-play substitution windows `team` has used (the halftime window doesn't count). Read-only.
+func windows_used(team: int) -> int:
+	return _windows_used[team]
+
+
+## True from HALFTIME until the second-half kickoff is taken: substitutions then use no window. Read-only.
+func in_halftime_window() -> bool:
+	return _halftime_window
+
+
+## True from HALFTIME on. Read-only.
+func is_second_half() -> bool:
+	return _second_half
 
 
 ## Fires `team`'s shout in `slot`: pays its hype, starts its cooldown, and adds its deltas to its targets (picked now)
@@ -707,9 +782,10 @@ func _send_off(p: PlayerState) -> void:
 	_lose_grace(p)  # before the red, so no event names him after it
 	_emit(MatchEvent.Kind.CARD, p.id, {"color": "red"})
 	p.on_pitch = false
+	p.is_sent_off = true  # keeps his slot: his card stays, greyed, and nobody can replace him
 	p.role = PlayerState.Role.SUPPORT
-	# shortcut: a sent-off keeper isn't replaced, and _keeper_of() falls back to the first on-pitch player; put an
-	# outfield player in goal once substitutions exist.
+	# shortcut: a sent-off keeper isn't replaced (a substitute takes the slot he replaces, never the keeper's), and
+	# _keeper_of() falls back to the first on-pitch player; let the manager put someone in goal when that's designed.
 	p.position = _bench_spot(p.team, SQUAD_SIZE - STARTERS)  # just past the last bench player
 	p.velocity = Vector2.ZERO
 	p.target = p.position
@@ -937,6 +1013,7 @@ func _update_restart() -> void:
 	if _live_tick < 0 or tick < _live_tick:
 		return
 	dead_ball = false
+	_halftime_window = false  # the second-half kickoff is taken
 	var kind := restart_kind
 	restart_kind = RestartKind.NONE
 	var taker := players[_restart_taker]
@@ -951,6 +1028,56 @@ func _set_piece_kind(h: PlayerState) -> RestartKind:
 	if h.id != _taker_id or tick - _held_since_tick >= _set_piece_hold_ticks:
 		return RestartKind.NONE
 	return _taker_kind
+
+
+## End of a dead-ball tick: each team's queue goes on together, using one in-play window (none in the halftime window).
+## With no window left the queue waits, which can only happen before halftime. A queued player sent off since can't be
+## replaced, so his substitution is dropped.
+func _apply_substitutions() -> void:
+	for t in 2:
+		if _sub_queue[t].is_empty() or not (_halftime_window or _windows_used[t] < _balance.sub_windows):
+			continue
+		var made := 0
+		for q: Dictionary in _sub_queue[t]:
+			if players[q["out"]].on_pitch:
+				_substitute(players[q["out"]], players[q["in"]])
+				made += 1
+		_sub_queue[t].clear()
+		_subs_made[t] += made
+		if made > 0 and not _halftime_window:
+			_windows_used[t] += 1
+
+
+## `p_in` comes on where `p_out` stands, in his slot and position, at sub_entry_favour; `p_out` takes `p_in`'s bench
+## spot for good. A pending restart or kickoff support role passes to `p_in`.
+func _substitute(p_out: PlayerState, p_in: PlayerState) -> void:
+	_lose_grace(p_out)
+	var bench_spot := p_in.position
+	p_in.on_pitch = true
+	p_in.slot = p_out.slot
+	p_in.home_position = p_out.home_position
+	p_in.is_keeper = p_out.is_keeper
+	p_in.is_runner = p_out.is_runner
+	p_in.is_back_line = p_out.is_back_line
+	p_in.is_midfield = p_out.is_midfield
+	p_in.position = p_out.position
+	p_in.target = p_out.target
+	p_in.velocity = Vector2.ZERO
+	p_in.role = PlayerState.Role.SUPPORT
+	p_in.favour = _balance.sub_entry_favour
+	p_out.on_pitch = false
+	p_out.is_subbed_off = true
+	p_out.slot = -1
+	p_out.role = PlayerState.Role.SUPPORT
+	p_out.position = bench_spot
+	p_out.target = bench_spot
+	p_out.velocity = Vector2.ZERO
+	if _restart_taker == p_out.id:
+		_restart_taker = p_in.id
+	if kickoff_support_id == p_out.id:
+		kickoff_support_id = p_in.id
+	_rebuild_on_pitch()
+	_emit(MatchEvent.Kind.SUBSTITUTION, -1, {"team": p_out.team, "out": p_out.id, "in": p_in.id})
 
 
 ## Adds `amount` hype to `team`, times its manager's hype_gain_mult and capped at hype_max, and tallies what applied.

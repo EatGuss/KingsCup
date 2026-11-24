@@ -31,7 +31,14 @@ var is_runner: bool = false
 var is_back_line: bool = false
 ## Part of the midfield line.
 var is_midfield: bool = false
+## The flags above describe the slot he plays in; a bench player carries his natural position's until he comes on
+## and takes the leaving player's.
 var on_pitch: bool = false
+## Formation slot (0-10) he holds on the pitch, kept after a red card; -1 on the bench or once substituted off.
+var slot: int = -1
+var is_sent_off: bool = false
+## Substituted off: he never comes back on.
+var is_subbed_off: bool = false
 ## Set each tick for on-pitch players.
 var role: Role = Role.SUPPORT
 var position: Vector2 = Vector2.ZERO

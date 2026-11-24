@@ -44,6 +44,16 @@ func _init() -> void:
 	var race_matches: Array[int] = [0, 0, 0]
 	var race_goals: Array[int] = [0, 0, 0]
 	var race_shots: Array[int] = [0, 0, 0]
+	var subs := 0
+	var sub_windows := 0
+	var ht_subs := 0
+	var sub_refusals := 0
+	var off_favour := 0.0
+	# Team-matches that reached each cap or path, out of 2 * matches.
+	var reached_subs := 0
+	var reached_windows := 0
+	var used_halftime := 0
+	var had_refusal := 0
 
 	var goals: Array[int] = [0, 0]
 	var possession: Array[int] = [0, 0]
@@ -99,7 +109,16 @@ func _init() -> void:
 		shout_ticks += r["shout_ticks"]
 		for id: String in r["fired"]:
 			fired[id] = fired.get(id, 0) + r["fired"][id]
+		off_favour += r["off_favour"]
 		for t in 2:
+			subs += r["subs"][t]
+			sub_windows += r["sub_windows"][t]
+			ht_subs += r["ht_subs"][t]
+			sub_refusals += r["sub_refusals"][t]
+			reached_subs += int(r["subs"][t] >= balance.subs_per_match)
+			reached_windows += int(r["sub_windows"][t] >= balance.sub_windows)
+			used_halftime += int(r["ht_subs"][t] > 0)
+			had_refusal += int(r["sub_refusals"][t] > 0)
 			hype_spent[t] += r["hype_spent"][t]
 			for h in 2:
 				hype_earned[t * 2 + h] += r["hype_earned"][t][h]
@@ -174,6 +193,14 @@ func _init() -> void:
 		hype_earned[0] / n, hype_earned[1] / n, hype_earned[2] / n, hype_earned[3] / n, hype_spent[0] / n,
 		hype_spent[1] / n])
 	print("at least one shout active: %.1f%% of ticks" % (100.0 * shout_ticks / maxi(ticks, 1)))
+	print("substitutions per match: %.2f (%.2f at halftime) | in-play windows %.2f | refused attempts %.2f | avg favour coming off %.1f"
+			% [subs / n, ht_subs / n, sub_windows / n, sub_refusals / n, off_favour / maxi(subs, 1)])
+	var sides_total := 2 * matches
+	print("substitution coverage (of %d team-matches): %d reached %d subs, %d used %d windows, %d used halftime, %d refused"
+			% [sides_total, reached_subs, balance.subs_per_match, reached_windows, balance.sub_windows, used_halftime,
+			had_refusal])
+	if matches > 0 and (reached_subs == 0 or reached_windows == 0 or used_halftime == 0 or had_refusal == 0):
+		_fail("the batch never reached a substitution cap or path (see the coverage line)")
 	var by_race := []
 	for race in RACES.size():
 		var sides := float(maxi(2 * race_matches[race], 1))
@@ -239,6 +266,7 @@ func _init() -> void:
 		print("bench / on-pitch / tackle / role / target / flight / first-touch / favour / sent-off / pupil / tilt checks: OK")
 		print("dead-ball / restart-taker / set-piece / shot-outcome / ball-in-play checks: OK")
 		print("hype range / halftime reset / shout legality / buff bound / shout end checks: OK")
+		print("eleven-a-side / sub caps / sub at dead ball / no return / entry favour / no red sub / sub refusal checks: OK")
 	quit(1 if _failed else 0)
 
 
@@ -309,6 +337,15 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int, manager: Manager
 	# Ticks each half ran past its whistle.
 	var stoppage: Array[int] = [0, 0]
 	var halftime_tick := -1
+	# Substitutions, counted by the test itself per team.
+	var subs: Array[int] = [0, 0]
+	var sub_windows: Array[int] = [0, 0]
+	var ht_subs: Array[int] = [0, 0]
+	var sub_refusals: Array[int] = [0, 0]
+	var window_tick: Array[int] = [-1, -1]  # tick of the team's latest in-play window
+	var off_favour := 0.0
+	var came_off := {}  # id -> true once substituted off
+	var halftime_window := false  # from HALFTIME until the second-half kickoff goes live
 	var trace: Array = []
 	while not sim.is_finished():
 		var tacklers := {}
@@ -324,14 +361,29 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int, manager: Manager
 		var hype_left: Array[int] = [sim.hype(0), sim.hype(1)]  # before the AI pays for anything this tick
 		ShoutAI.act(sim, 0)
 		ShoutAI.act(sim, 1)
+		for t in 2:
+			var refused := SubAI.act(sim, t)
+			sub_refusals[t] += refused
+			# A refusal is only right when a cap really stands in the way.
+			var full := sim.subs_made(t) + sim.queued_substitutions(t).size() >= balance.subs_per_match
+			var no_window := sim.is_second_half() and not sim.in_halftime_window() \
+					and sim.windows_used(t) >= balance.sub_windows
+			if refused > 0 and not (full or no_window):
+				_fail("seed %d tick %d: team %d's substitution refused with %d made, %d queued, %d windows" % [
+					match_seed, sim.tick, t, sim.subs_made(t), sim.queued_substitutions(t).size(), sim.windows_used(t)])
 		var events := sim.step()
 		ticks += 1
 		var halftime_now := false
-		# Events up to and including a player's red may name him, though he's off the pitch once the tick ends.
+		# Events up to and including a player's red may name him, though he's off the pitch once the tick ends; so may
+		# the events of the tick he's substituted off in (substitutions are its last events).
 		var red_now := {}
+		var subbed_now := {}
+		var entered := {}  # substitutes who came on this tick
 		for e in events:
 			if e.kind == MatchEvent.Kind.CARD and e.data["color"] == "red":
 				red_now[e.player_id] = true
+			elif e.kind == MatchEvent.Kind.SUBSTITUTION:
+				subbed_now[e.data["out"]] = true
 		# Dead-ball state through the tick, following the events in order. A dead tick may only go live: the pending
 		# taker plays the restart at the start of the tick, and that's the one decision it can hold.
 		var dead := was_dead
@@ -345,13 +397,14 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int, manager: Manager
 			dead = false
 			live_taker = pending_taker
 			live_kind = pending_kind
+			halftime_window = false  # the first restart taken after HALFTIME is the second-half kickoff
 			if live_kind == MatchSim.RestartKind.KICKOFF:
 				ko_live += 1
 				ko_choice[sim.last_decision["choice"]] += 1
 				ko_pending = true
 		for e in events:
 			trace.append_array([e.kind, e.tick, e.player_id])
-			_check_ids(sim, e, sent_off, red_now)
+			_check_ids(sim, e, sent_off, red_now, came_off, subbed_now)
 			var kind_name: String = MatchEvent.Kind.keys()[e.kind]
 			if dead and e.kind in PLAY_KINDS:
 				_fail("seed %d tick %d: %s while the ball was dead" % [match_seed, e.tick, kind_name])
@@ -387,6 +440,34 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int, manager: Manager
 					stoppage[0] = e.tick - SimTime.TICKS_PER_HALF
 					halftime_now = true
 					fired_this_half.fill(false)
+					halftime_window = true
+				MatchEvent.Kind.SUBSTITUTION:
+					var team: int = e.data["team"]
+					var p_out: int = e.data["out"]
+					var p_in: int = e.data["in"]
+					if not dead:
+						_fail("seed %d tick %d: substitution while the ball was live" % [match_seed, e.tick])
+					if sent_off.has(p_out) or sent_off.has(p_in) or came_off.has(p_in):
+						_fail("seed %d tick %d: substitution %d for %d involves a sent-off or substituted player" % [
+							match_seed, e.tick, p_in, p_out])
+					subs[team] += 1
+					if halftime_window:
+						ht_subs[team] += 1
+					elif window_tick[team] != e.tick:
+						window_tick[team] = e.tick
+						sub_windows[team] += 1
+					if subs[team] > balance.subs_per_match or sub_windows[team] > balance.sub_windows:
+						_fail("seed %d tick %d: team %d at %d substitutions in %d windows" % [
+							match_seed, e.tick, team, subs[team], sub_windows[team]])
+					came_off[p_out] = true
+					entered[p_in] = true
+					if pending_taker == p_out:
+						pending_taker = p_in  # the substitute takes the restart where he stood
+					if ko_support == p_out:
+						ko_support = p_in
+					off_favour += sim.players[p_out].favour  # frozen once he's off
+					bench.erase(p_in)
+					bench[p_out] = sim.players[p_out].position  # from now on he must stay put
 				MatchEvent.Kind.SHOUT_FIRED:
 					var team: int = e.data["team"]
 					var id: String = e.data["shout"]
@@ -506,6 +587,20 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int, manager: Manager
 					match_seed, sim.tick - 1, MatchSim.RestartKind.keys()[live_kind], d["choice"], live_pass])
 		for id: int in red_now:
 			bench[id] = sim.players[id].position  # from now on he must stay put, like the bench
+		for id: int in entered:
+			if sim.players[id].favour != balance.sub_entry_favour:
+				_fail("seed %d tick %d: substitute %d came on at favour %.2f" % [match_seed, sim.tick - 1, id, sim.players[id].favour])
+		var on_pitch: Array[int] = [0, 0]
+		var red_off: Array[int] = [0, 0]
+		for p in sim.players:
+			on_pitch[p.team] += int(p.on_pitch)
+			red_off[p.team] += int(sent_off.has(p.id))
+			if p.on_pitch and came_off.has(p.id):
+				_fail("seed %d tick %d: player %d is back on after being substituted" % [match_seed, sim.tick, p.id])
+		for t in 2:
+			if on_pitch[t] != MatchSim.STARTERS - red_off[t]:
+				_fail("seed %d tick %d: team %d has %d on the pitch with %d sent off" % [
+					match_seed, sim.tick, t, on_pitch[t], red_off[t]])
 		longest_chain = maxi(longest_chain, maxi(sim.pass_chain(0), sim.pass_chain(1)))
 		if controlling >= 0:
 			if not sim.last_decision.is_empty() and sim.last_decision["holder"] == controlling:
@@ -591,14 +686,23 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int, manager: Manager
 		for p in sim.players:
 			if p.team == t:
 				moved += p.favour - PlayerState.FAVOUR_NEUTRAL
+		moved -= (balance.sub_entry_favour - PlayerState.FAVOUR_NEUTRAL) * subs[t]  # set on entry, not tallied
 		if absf(tally - moved) > TALLY_EPSILON:
 			_fail("seed %d team %d: favour tally %.3f doesn't match favour change %.3f" % [match_seed, t, tally, moved])
+		if subs[t] != sim.subs_made(t) or sub_windows[t] != sim.windows_used(t):
+			_fail("seed %d team %d: counted %d substitutions in %d windows, sim says %d in %d" % [
+				match_seed, t, subs[t], sub_windows[t], sim.subs_made(t), sim.windows_used(t)])
 	for p in sim.players:
 		trace.append(p.position)
 		trace.append(p.favour)
 	trace.append(sim.tilt)
 	trace.append_array([sim.hype(0), sim.hype(1)])
 	return {
+		"subs": subs,
+		"sub_windows": sub_windows,
+		"ht_subs": ht_subs,
+		"sub_refusals": sub_refusals,
+		"off_favour": off_favour,
 		"fired": fired,
 		"hype_spent": hype_spent,
 		"hype_earned": sim.hype_earned,
@@ -659,9 +763,10 @@ func _team_favour(sim: MatchSim, team: int) -> Dictionary:
 	return {"avg": total / maxi(count, 1), "min": lowest}
 
 
-## Every player an event names must be on the pitch, except a player sent off this tick (up to his red), and
-## nothing may name a player after his red.
-func _check_ids(sim: MatchSim, e: MatchEvent, sent_off: Dictionary, red_now: Dictionary) -> void:
+## Every player an event names must be on the pitch, except a player sent off or substituted off this tick (up to his
+## red or substitution), and nothing may name a player after he left.
+func _check_ids(sim: MatchSim, e: MatchEvent, sent_off: Dictionary, red_now: Dictionary, came_off: Dictionary,
+		subbed_now: Dictionary) -> void:
 	var ids: Array = [e.player_id]
 	for key in ID_KEYS:
 		if e.data.has(key):
@@ -669,9 +774,9 @@ func _check_ids(sim: MatchSim, e: MatchEvent, sent_off: Dictionary, red_now: Dic
 	for id: int in ids:
 		if id < 0:
 			continue
-		if sent_off.has(id):
-			_fail("tick %d: event %s names player %d after his red" % [e.tick, MatchEvent.Kind.keys()[e.kind], id])
-		elif not sim.players[id].on_pitch and not red_now.has(id):
+		if sent_off.has(id) or came_off.has(id):
+			_fail("tick %d: event %s names player %d after he left" % [e.tick, MatchEvent.Kind.keys()[e.kind], id])
+		elif not sim.players[id].on_pitch and not red_now.has(id) and not subbed_now.has(id):
 			_fail("tick %d: event %s names off-pitch player %d" % [e.tick, MatchEvent.Kind.keys()[e.kind], id])
 
 

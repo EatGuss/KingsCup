@@ -101,6 +101,14 @@ extends Resource
 @export var hype_skill: int = 2
 @export var hype_goal: int = 5
 
+@export_group("Substitutions")
+@export var subs_per_match: int = 5
+## In-play windows a team may use; everything queued goes on together at the next dead ball and uses one. The halftime
+## window is free.
+@export var sub_windows: int = 3
+## A substitute's favour when he comes on.
+@export var sub_entry_favour: float = 50.0
+
 @export_group("Decisions")
 ## Max random bonus added to each option's score.
 @export var decision_noise: float = 0.15

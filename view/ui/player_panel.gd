@@ -1,7 +1,9 @@
 class_name PlayerPanel
 extends Control
-## The column right of the pitch: a card per home player (number, role, favour bar, Grace, Wretch, sent off), then
-## hype and the three shout buttons. Reads the sim; its only write is fire_shout() on a click (Q/W/E do the same).
+## The column right of the pitch: a card per home formation slot (number, role, favour bar, Grace, Wretch, sent off,
+## queued substitution), then hype and the three shout buttons. Clicking a card opens the bench over the cards; clicking
+## a bench player queues the swap; Esc or the card being replaced closes it; clicking a queued card cancels it.
+## Reads the sim; its only writes go through fire_shout(), queue_substitution() and cancel_substitution().
 ## MatchView creates it under the HUD layer; clicks arrive in _gui_input() already in this control's coordinates.
 
 const CARDS: int = 11
@@ -35,18 +37,51 @@ const BUTTON_OFF_COLOR: Color = Color("2a2f36")
 var view: MatchView
 var balance: BalanceData
 
+## The home player whose replacement is being picked (the bench is open over the cards), or -1.
+var _choosing: int = -1
+## The sim the panel last drew; R replaces it, which closes the bench.
+var _sim_seen: MatchSim
+
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 
 
 func _process(_delta: float) -> void:
+	if view.sim != _sim_seen:
+		_sim_seen = view.sim
+		_choosing = -1
 	queue_redraw()
 
 
-## Local rect of card `i` (0 at the top).
+## Local rect of card `i` (0 at the top). With the bench open, row 0 is the player being replaced and rows 1-7 the bench.
 func card_rect(i: int) -> Rect2:
 	return Rect2(0.0, i * CARD_HEIGHT, size.x, CARD_HEIGHT - 1.0)
+
+
+## The home player on card `i` (slot i): whoever holds that slot on the pitch, else the player sent off from it.
+func card_player(i: int) -> PlayerState:
+	var off: PlayerState = null
+	for p in view.sim.players:
+		if p.team == 0 and p.slot == i:
+			if p.on_pitch:
+				return p
+			off = p
+	return off
+
+
+## The home bench as the open bench shows it, in squad order: everyone off the pitch who wasn't sent off.
+func bench_players() -> Array[PlayerState]:
+	var list: Array[PlayerState] = []
+	for p in view.sim.players:
+		if p.team == 0 and not p.on_pitch and not p.is_sent_off:
+			list.append(p)
+	return list
+
+
+## True while the bench is open over the cards.
+func is_choosing() -> bool:
+	return _choosing >= 0
 
 
 ## Local rect of the button for shout `slot`.
@@ -59,31 +94,76 @@ func _gui_input(event: InputEvent) -> void:
 	var click := event as InputEventMouseButton
 	if click == null or not click.pressed or click.button_index != MOUSE_BUTTON_LEFT:
 		return
+	accept_event()
+	var sim := view.sim
 	for slot in MatchSim.SHOUT_SLOTS:
 		if shout_rect(slot).has_point(click.position):
-			view.sim.fire_shout(0, slot)  # refused, changing nothing, if not ready or unaffordable
-	accept_event()
+			sim.fire_shout(0, slot)  # refused, changing nothing, if not ready or unaffordable
+			return
+	var row := int(click.position.y / CARD_HEIGHT)
+	if _choosing >= 0:
+		var bench := bench_players()
+		if row >= 1 and row <= bench.size():
+			sim.queue_substitution(0, _choosing, bench[row - 1].id)  # refused, changing nothing, if not allowed
+		if row <= bench.size():
+			_choosing = -1  # a pick, or the player being replaced (row 0): the bench closes
+		return
+	if row >= CARDS:
+		return
+	var p := card_player(row)
+	if p == null or not p.on_pitch:
+		return
+	if not sim.cancel_substitution(0, p.id):  # clicking a queued player takes him off the queue
+		_choosing = p.id
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _choosing >= 0 and event.is_action_pressed("ui_cancel"):
+		_choosing = -1
+		get_viewport().set_input_as_handled()
 
 
 func _draw() -> void:
 	var sim := view.sim
 	draw_rect(Rect2(Vector2.ZERO, size), PANEL_COLOR)
-	for i in CARDS:
-		_draw_card(card_rect(i), sim.players[i])  # home starters are ids 0-10
+	var queued := {}  # out id -> in id
+	var queued_in := {}
+	for q: Dictionary in sim.queued_substitutions(0):
+		queued[q["out"]] = q["in"]
+		queued_in[q["in"]] = true
+	if _choosing >= 0:
+		var r := card_rect(0)
+		_draw_card(r, sim.players[_choosing], false, "for")
+		draw_rect(r, GRACE_COLOR, false)
+		var bench := bench_players()
+		for i in bench.size():
+			var p := bench[i]
+			var note := "out" if p.is_subbed_off else ("queued" if queued_in.has(p.id) else "")
+			_draw_card(card_rect(i + 1), p, note != "", note)
+	else:
+		for i in CARDS:
+			var p := card_player(i)
+			var note := ""
+			if p.is_sent_off:
+				note = "OFF"
+			elif queued.has(p.id):
+				note = "-> %d" % _shirt(sim.players[queued[p.id]])
+			_draw_card(card_rect(i), p, p.is_sent_off, note)
 	_draw_shouts(sim)
 
 
-func _draw_card(r: Rect2, p: PlayerState) -> void:
+## A card for `p`: greyed if `off`, with `note` (sent off, queued, ...) in place of the Grace and Wretch markers.
+func _draw_card(r: Rect2, p: PlayerState, off: bool, note: String) -> void:
 	var font := ThemeDB.fallback_font
-	var off := not p.on_pitch  # sent off
 	draw_rect(r, CARD_OFF_COLOR if off else CARD_COLOR)
 	var text := TEXT_OFF_COLOR if off else TEXT_COLOR
 	var baseline := r.position.y + 2.0 + font.get_ascent(FONT_SIZE)
-	draw_string(font, Vector2(r.position.x + PAD, baseline), "%d %s" % [p.id % MatchSim.SQUAD_SIZE + 1, _role_letter(p)],
+	draw_string(font, Vector2(r.position.x + PAD, baseline), "%d %s" % [_shirt(p), _role_letter(p)],
 			HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, text)
 	var right := r.end.x - PAD
-	if off:
-		draw_string(font, Vector2(right - 30.0, baseline), "OFF", HORIZONTAL_ALIGNMENT_RIGHT, 30.0, FONT_SIZE, text)
+	if note != "":
+		draw_string(font, Vector2(right - 50.0, baseline), note, HORIZONTAL_ALIGNMENT_RIGHT, 50.0, FONT_SIZE,
+				text if off else GRACE_COLOR)
 	elif p.is_wretch:
 		draw_string(font, Vector2(right - 30.0, baseline), "W" + WRETCH_LETTERS[p.wretch_part], HORIZONTAL_ALIGNMENT_RIGHT,
 				30.0, FONT_SIZE, WRETCH_COLOR)
@@ -132,7 +212,12 @@ func _favour_color(favour: float) -> Color:
 	return BAR_GREY
 
 
-## G, D, M or F: the line of the slot he plays in.
+## His squad number, 1-18 (1-11 the starters).
+func _shirt(p: PlayerState) -> int:
+	return p.id % MatchSim.SQUAD_SIZE + 1
+
+
+## G, D, M or F: the line of the slot he plays in (a bench player's natural one).
 func _role_letter(p: PlayerState) -> String:
 	if p.is_keeper:
 		return "G"

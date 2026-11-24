@@ -49,6 +49,7 @@ func _process(_delta: float) -> bool:
 		if _view.is_paused():  # only the view's own halftime pause happens during the match
 			_halftime_pauses += 1
 			_check(_view.sim.attack_dir(0) < 0.0, "view paused at tick %d, not at halftime" % _view.sim.tick)
+			_check_halftime_sub()
 			_press(KEY_SPACE)
 		if not _shout_clicked and _view.sim.can_fire_shout(0, 0):
 			_check_shout_click()
@@ -57,6 +58,9 @@ func _process(_delta: float) -> bool:
 		_check(_view.sim.is_finished(), "match not finished after %d frames at 4x" % _frame)
 		_check(_halftime_pauses == 1, "view paused %d times during the match, expected once at halftime" % _halftime_pauses)
 		_check(_shout_clicked, "home never had a shout to click")
+		_check(_view.sim.subs_made(0) == 1 and _view.sim.windows_used(0) == 0,
+				"the halftime substitution made %d subs in %d windows, expected 1 in the free window" % [
+				_view.sim.subs_made(0), _view.sim.windows_used(0)])
 		var old_seed := _view.match_seed
 		_press(KEY_SPACE)
 		_press(KEY_R)
@@ -85,6 +89,24 @@ func _check_shout_click() -> void:
 			"clicking the first shout button at tick %d didn't fire it" % sim.tick)
 
 
+## At the halftime pause, real clicks on the panel: open the bench and close it with Esc (nothing queued), then open it
+## again and pick the first bench player (one queued). It goes on in the free halftime window once play resumes.
+func _check_halftime_sub() -> void:
+	var panel := _view.panel
+	var row := 0
+	while not panel.card_player(row).on_pitch:
+		row += 1
+	var card := panel.position + panel.card_rect(row).get_center()
+	_click(card)
+	_check(panel.is_choosing(), "clicking card %d didn't open the bench" % row)
+	_press(KEY_ESCAPE)
+	_check(not panel.is_choosing() and _view.sim.queued_substitutions(0).is_empty(), "Esc didn't close the bench untouched")
+	_click(card)
+	_click(panel.position + panel.card_rect(1).get_center())  # row 1 of the open bench: its first player
+	_check(not panel.is_choosing() and _view.sim.queued_substitutions(0).size() == 1,
+			"picking a bench player didn't queue a substitution")
+
+
 ## At full tilt either way, all four pitch corners (where a ball on a corner flag sits) are inside the pitch area,
 ## clear of the panel.
 func _check_corners() -> void:
@@ -111,6 +133,7 @@ func _click(at: Vector2) -> void:
 func _press(key: Key) -> void:
 	var e := InputEventKey.new()
 	e.physical_keycode = key
+	e.keycode = key  # built-in actions such as ui_cancel match the keycode, the project's the physical key
 	e.pressed = true
 	root.push_input(e)
 
