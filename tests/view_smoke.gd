@@ -1,6 +1,7 @@
 extends SceneTree
 ## Headless smoke test for the match view. Builds the same node tree as view/match/match_view.tscn in code, presses
-## the Input Map keys, and plays a whole match at 4x with the overlay drawing every frame. Exit code 1 on failure.
+## the Input Map keys, clicks the player panel, and plays a whole match at 4x with the overlay drawing every frame.
+## Exit code 1 on failure.
 ## godot_console --headless --fixed-fps 60 --script res://tests/view_smoke.gd
 
 const MAX_MATCH_FRAMES: int = 3900  # 960 ticks plus up to ~50 of stoppage, at 4x and 60 fps: 3.75 frames a tick
@@ -11,6 +12,8 @@ var _overlay: Node2D
 var _frame: int = 0
 var _restart_frame: int = -1
 var _failed: bool = false
+var _halftime_pauses: int = 0
+var _shout_clicked: bool = false
 
 
 func _initialize() -> void:
@@ -40,9 +43,20 @@ func _process(_delta: float) -> bool:
 			var drop := (t * _view.to_screen(Vector2(MatchSim.PITCH_SIZE.x, 0.0))).y - (t * _view.to_screen(Vector2.ZERO)).y
 			_check(signf(drop) == signf(downhill), "pitch tilts the wrong way: downhill %+.2f, +x end drop %+.1f px"
 					% [downhill, drop])
+		var hud := _view.get_node("HUD/Label") as Label
+		_check(hud.get_global_rect().end.x <= MatchView.PITCH_AREA.x, "HUD line reaches x %.0f, under the panel"
+				% hud.get_global_rect().end.x)
+		if _view.is_paused():  # only the view's own halftime pause happens during the match
+			_halftime_pauses += 1
+			_check(_view.sim.attack_dir(0) < 0.0, "view paused at tick %d, not at halftime" % _view.sim.tick)
+			_press(KEY_SPACE)
+		if not _shout_clicked and _view.sim.can_fire_shout(0, 0):
+			_check_shout_click()
 		if not _view.sim.is_finished() and _frame < MAX_MATCH_FRAMES:
 			return false
 		_check(_view.sim.is_finished(), "match not finished after %d frames at 4x" % _frame)
+		_check(_halftime_pauses == 1, "view paused %d times during the match, expected once at halftime" % _halftime_pauses)
+		_check(_shout_clicked, "home never had a shout to click")
 		var old_seed := _view.match_seed
 		_press(KEY_SPACE)
 		_press(KEY_R)
@@ -61,16 +75,37 @@ func _process(_delta: float) -> bool:
 	return true
 
 
-## At full tilt either way, all four pitch corners (where a ball on a corner flag sits) are inside the viewport.
+## A real click on the panel's first shout button fires it: proves the click reaches the panel in its own coordinates.
+func _check_shout_click() -> void:
+	_shout_clicked = true
+	var sim := _view.sim
+	var before := sim.active_shouts.size()
+	_click(_view.panel.position + _view.panel.shout_rect(0).get_center())
+	_check(not sim.can_fire_shout(0, 0) and sim.active_shouts.size() == before + 1,
+			"clicking the first shout button at tick %d didn't fire it" % sim.tick)
+
+
+## At full tilt either way, all four pitch corners (where a ball on a corner flag sits) are inside the pitch area,
+## clear of the panel.
 func _check_corners() -> void:
-	var screen := Rect2(0.0, 0.0, ProjectSettings.get_setting("display/window/size/viewport_width"),
-			ProjectSettings.get_setting("display/window/size/viewport_height"))
+	var screen := Rect2(Vector2.ZERO, MatchView.PITCH_AREA)
 	var size := MatchSim.PITCH_SIZE
 	for angle: float in [deg_to_rad(MatchView.MAX_TILT_DEGREES), -deg_to_rad(MatchView.MAX_TILT_DEGREES)]:
 		var t := _view.pitch_transform(angle)
 		for corner: Vector2 in [Vector2.ZERO, Vector2(size.x, 0.0), Vector2(0.0, size.y), size]:
 			var at := t * _view.to_screen(corner)
 			_check(screen.has_point(at), "corner %s at %+.0f deg is off screen at %s" % [corner, rad_to_deg(angle), at])
+
+
+## A left click (press and release) at `at`, in viewport coordinates.
+func _click(at: Vector2) -> void:
+	for down: bool in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = down
+		e.position = at
+		e.global_position = at
+		root.push_input(e, true)
 
 
 func _press(key: Key) -> void:
