@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ClubData" format=3]
+
+[ext_resource type="Resource" path="res://data/managers/dwarf.tres" id="1_hqk3n"]
+[ext_resource type="Script" path="res://data/defs/club_data.gd" id="2_vrgfb"]
+
+[resource]
+script = ExtResource("2_vrgfb")
+id = "ferranda"
+display_name = "Ferranda"
+colour = Color(0.70980394, 0.39607844, 0.1764706, 1)
+tier = 6
+species_lean = "dwarf"
+manager = ExtResource("1_hqk3n")

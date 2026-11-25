@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ClubData" format=3]
+
+[ext_resource type="Resource" path="res://data/managers/elf.tres" id="1_e1im3"]
+[ext_resource type="Script" path="res://data/defs/club_data.gd" id="2_aha1x"]
+
+[resource]
+script = ExtResource("2_aha1x")
+id = "lucenzia"
+display_name = "Lucenzia"
+colour = Color(0.43137255, 0.7764706, 0.8784314, 1)
+tier = 8
+species_lean = "elf"
+manager = ExtResource("1_e1im3")

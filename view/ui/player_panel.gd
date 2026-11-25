@@ -1,6 +1,7 @@
 class_name PlayerPanel
 extends Control
-## The column right of the pitch: a card per home formation slot (number, role, favour bar, Grace, Wretch, sent off,
+## The column right of the pitch: a card per formation slot of your side, view.player_team (number, role, favour bar,
+## Grace, Wretch, sent off,
 ## queued substitution), then hype and the three shout buttons. Clicking a card opens the bench over the cards; clicking
 ## a bench player queues the swap; Esc or the card being replaced closes it; clicking a queued card cancels it.
 ## Reads the sim; its only writes go through fire_shout(), queue_substitution() and cancel_substitution().
@@ -59,22 +60,22 @@ func card_rect(i: int) -> Rect2:
 	return Rect2(0.0, i * CARD_HEIGHT, size.x, CARD_HEIGHT - 1.0)
 
 
-## The home player on card `i` (slot i): whoever holds that slot on the pitch, else the player sent off from it.
+## Your player on card `i` (slot i): whoever holds that slot on the pitch, else the player sent off from it.
 func card_player(i: int) -> PlayerState:
 	var off: PlayerState = null
 	for p in view.sim.players:
-		if p.team == 0 and p.slot == i:
+		if p.team == view.player_team and p.slot == i:
 			if p.on_pitch:
 				return p
 			off = p
 	return off
 
 
-## The home bench as the open bench shows it, in squad order: everyone off the pitch who wasn't sent off.
+## Your bench as the open bench shows it, in squad order: everyone off the pitch who wasn't sent off.
 func bench_players() -> Array[PlayerState]:
 	var list: Array[PlayerState] = []
 	for p in view.sim.players:
-		if p.team == 0 and not p.on_pitch and not p.is_sent_off:
+		if p.team == view.player_team and not p.on_pitch and not p.is_sent_off:
 			list.append(p)
 	return list
 
@@ -92,19 +93,19 @@ func shout_rect(slot: int) -> Rect2:
 
 func _gui_input(event: InputEvent) -> void:
 	var click := event as InputEventMouseButton
-	if click == null or not click.pressed or click.button_index != MOUSE_BUTTON_LEFT:
+	if click == null or not click.pressed or click.button_index != MOUSE_BUTTON_LEFT or view.sim == null:
 		return
 	accept_event()
 	var sim := view.sim
 	for slot in MatchSim.SHOUT_SLOTS:
 		if shout_rect(slot).has_point(click.position):
-			sim.fire_shout(0, slot)  # refused, changing nothing, if not ready or unaffordable
+			sim.fire_shout(view.player_team, slot)  # refused, changing nothing, if not ready or unaffordable
 			return
 	var row := int(click.position.y / CARD_HEIGHT)
 	if _choosing >= 0:
 		var bench := bench_players()
 		if row >= 1 and row <= bench.size():
-			sim.queue_substitution(0, _choosing, bench[row - 1].id)  # refused, changing nothing, if not allowed
+			sim.queue_substitution(view.player_team, _choosing, bench[row - 1].id)  # refused, changing nothing, if not allowed
 		if row <= bench.size():
 			_choosing = -1  # a pick, or the player being replaced (row 0): the bench closes
 		return
@@ -113,7 +114,7 @@ func _gui_input(event: InputEvent) -> void:
 	var p := card_player(row)
 	if p == null or not p.on_pitch:
 		return
-	if not sim.cancel_substitution(0, p.id):  # clicking a queued player takes him off the queue
+	if not sim.cancel_substitution(view.player_team, p.id):  # clicking a queued player takes him off the queue
 		_choosing = p.id
 
 
@@ -125,10 +126,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _draw() -> void:
 	var sim := view.sim
+	if sim == null:
+		return
 	draw_rect(Rect2(Vector2.ZERO, size), PANEL_COLOR)
 	var queued := {}  # out id -> in id
 	var queued_in := {}
-	for q: Dictionary in sim.queued_substitutions(0):
+	for q: Dictionary in sim.queued_substitutions(view.player_team):
 		queued[q["out"]] = q["in"]
 		queued_in[q["in"]] = true
 	if _choosing >= 0:
@@ -183,18 +186,18 @@ func _draw_card(r: Rect2, p: PlayerState, off: bool, note: String) -> void:
 func _draw_shouts(sim: MatchSim) -> void:
 	var font := ThemeDB.fallback_font
 	var top := CARDS * CARD_HEIGHT + GAP
-	draw_string(font, Vector2(PAD, top + font.get_ascent(FONT_SIZE)), "hype %d" % sim.hype(0), HORIZONTAL_ALIGNMENT_LEFT, -1,
+	draw_string(font, Vector2(PAD, top + font.get_ascent(FONT_SIZE)), "hype %d" % sim.hype(view.player_team), HORIZONTAL_ALIGNMENT_LEFT, -1,
 			FONT_SIZE, TEXT_COLOR)
 	var bar := Rect2(56.0, top + 3.0, size.x - 56.0 - PAD, BAR_HEIGHT)
 	draw_rect(bar, BAR_BACK_COLOR)
 	var fill := bar
-	fill.size.x = bar.size.x * clampf(float(sim.hype(0)) / maxi(balance.hype_max, 1), 0.0, 1.0)
+	fill.size.x = bar.size.x * clampf(float(sim.hype(view.player_team)) / maxi(balance.hype_max, 1), 0.0, 1.0)
 	draw_rect(fill, BAR_GOLD)
-	var list := sim.shouts(0)
+	var list := sim.shouts(view.player_team)
 	for slot in mini(list.size(), MatchSim.SHOUT_SLOTS):
 		var s := list[slot]
 		var r := shout_rect(slot)
-		var on := sim.can_fire_shout(0, slot)
+		var on := sim.can_fire_shout(view.player_team, slot)
 		draw_rect(r, BUTTON_COLOR if on else BUTTON_OFF_COLOR)
 		var text := TEXT_COLOR if on else TEXT_OFF_COLOR
 		var baseline := r.position.y + (r.size.y + font.get_ascent(FONT_SIZE) - font.get_descent(FONT_SIZE)) / 2.0

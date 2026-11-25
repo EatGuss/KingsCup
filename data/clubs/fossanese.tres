@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ClubData" format=3]
+
+[ext_resource type="Resource" path="res://data/managers/orc.tres" id="1_dqh8r"]
+[ext_resource type="Script" path="res://data/defs/club_data.gd" id="2_s40sv"]
+
+[resource]
+script = ExtResource("2_s40sv")
+id = "fossanese"
+display_name = "Fossanese"
+colour = Color(0.43529412, 0.68235296, 0.24705882, 1)
+tier = 1
+species_lean = "goblin"
+manager = ExtResource("1_dqh8r")

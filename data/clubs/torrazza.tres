@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ClubData" format=3]
+
+[ext_resource type="Resource" path="res://data/managers/orc.tres" id="1_25gui"]
+[ext_resource type="Script" path="res://data/defs/club_data.gd" id="2_oreeb"]
+
+[resource]
+script = ExtResource("2_oreeb")
+id = "torrazza"
+display_name = "Torrazza"
+colour = Color(0.47843137, 0.49803922, 0.54901963, 1)
+tier = 7
+species_lean = "troll"
+manager = ExtResource("1_25gui")

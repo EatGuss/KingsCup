@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ClubData" format=3]
+
+[ext_resource type="Resource" path="res://data/managers/dwarf.tres" id="1_bl71r"]
+[ext_resource type="Script" path="res://data/defs/club_data.gd" id="2_k3cn1"]
+
+[resource]
+script = ExtResource("2_k3cn1")
+id = "cavallara"
+display_name = "Cavallara"
+colour = Color(0.8509804, 0.6431373, 0.25490198, 1)
+tier = 3
+species_lean = "centaur"
+manager = ExtResource("1_bl71r")

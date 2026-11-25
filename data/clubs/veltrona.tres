@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="ClubData" format=3]
+
+[ext_resource type="Resource" path="res://data/managers/elf.tres" id="1_jtafw"]
+[ext_resource type="Script" path="res://data/defs/club_data.gd" id="2_uiqt3"]
+
+[resource]
+script = ExtResource("2_uiqt3")
+id = "veltrona"
+display_name = "Veltrona"
+colour = Color(0.78431374, 0.69803923, 0.4509804, 1)
+manager = ExtResource("1_jtafw")

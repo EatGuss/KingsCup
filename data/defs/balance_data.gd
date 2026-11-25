@@ -109,6 +109,26 @@ extends Resource
 ## A substitute's favour when he comes on.
 @export var sub_entry_favour: float = 50.0
 
+@export_group("Season")
+# First-pass numbers, to tune. Both meters run 0-100 and change after each of your matches.
+@export var meter_start: float = 50.0
+## Citizens: by result, plus citizens_upset_win for beating a higher-tier club and citizens_upset_loss for losing to a
+## lower-tier one.
+@export var citizens_win: float = 6.0
+@export var citizens_draw: float = 1.0
+@export var citizens_loss: float = -5.0
+@export var citizens_upset_win: float = 3.0
+@export var citizens_upset_loss: float = -3.0
+## The Eye: (your side's share of the pupils over the match - 0.5) times this, so +-20 at the extremes.
+@export var eye_pupil_mult: float = 40.0
+## Either meter at or below sack_threshold: sacked. Both at or below smite_threshold: Panoptes smites you.
+@export var sack_threshold: float = 15.0
+@export var smite_threshold: float = 25.0
+# shortcut: identical squads told apart by club tier only, until species and generated squads exist.
+## Every attribute of a club's players shifts by (tier - tier_attr_neutral) * tier_attr_step; 4.5 is the mean tier.
+@export var tier_attr_step: float = 2.0
+@export var tier_attr_neutral: float = 4.5
+
 @export_group("Decisions")
 ## Max random bonus added to each option's score.
 @export var decision_noise: float = 0.15

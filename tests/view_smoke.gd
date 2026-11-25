@@ -18,6 +18,7 @@ var _shout_clicked: bool = false
 
 func _initialize() -> void:
 	_view = MatchView.new()
+	_view.season_mode = false  # a standalone match; tests/season_smoke.gd covers the season screens
 	_overlay = load("res://view/match/debug_overlay.gd").new()
 	_overlay.name = "DebugOverlay"
 	var hud := CanvasLayer.new()

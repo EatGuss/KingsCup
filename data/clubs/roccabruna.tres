@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ClubData" format=3]
+
+[ext_resource type="Resource" path="res://data/managers/orc.tres" id="1_85yn0"]
+[ext_resource type="Script" path="res://data/defs/club_data.gd" id="2_q5jka"]
+
+[resource]
+script = ExtResource("2_q5jka")
+id = "roccabruna"
+display_name = "Roccabruna"
+colour = Color(0.6392157, 0.23137255, 0.23137255, 1)
+tier = 5
+species_lean = "orc"
+manager = ExtResource("1_85yn0")

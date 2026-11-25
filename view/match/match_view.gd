@@ -1,9 +1,11 @@
 class_name MatchView
 extends Node2D
 ## Plays a MatchSim on screen with circles, interpolating between ticks. Reads sim state; its only writes are the
-## manager's inputs (fire_shout), from the keys and the PlayerPanel.
-## Keys (Input Map): Space pause, N step one tick while paused, 1/2/3 = 1x/2x/4x, R restart with seed + 1,
-## Q/W/E fire the home shouts in slots 1-3. ShoutAI manages the away side. The view pauses itself at halftime.
+## manager's inputs (fire_shout, substitutions), from the keys and the PlayerPanel.
+## In season mode (the game) it hosts the SeasonFlow screens and plays the matches they hand it with play_match(); with
+## season_mode off (set before it enters the tree) it plays a standalone match, as the view smoke test does.
+## Keys (Input Map): Space pause, N step one tick while paused, 1/2/3 = 1x/2x/4x, R restart with seed + 1 (standalone
+## only), Q/W/E fire your shouts in slots 1-3. ShoutAI manages the other side. The view pauses itself at halftime.
 ## The DebugOverlay child toggles itself with F1.
 ## The pitch fills PITCH_AREA on the left; the PlayerPanel (created here, on the HUD layer) fills the column right of it.
 ## The whole node (pitch, players, ball, overlay) tilts with the sim; the HUD and the GOAL!/restart text stay level.
@@ -41,10 +43,22 @@ const MAX_TILT_DEGREES: float = 10.0
 ## Time constant, in real seconds, of the drawn tilt chasing the sim's; it hides the 4 Hz tick steps.
 const TILT_SMOOTH_SECONDS: float = 0.15
 
+## Emitted once when the match handed to play_match() reaches full time.
+signal match_finished
+## Emitted after every tick the view plays, so the season can observe the match.
+signal tick_advanced
+
+## Set before the view enters the tree: true runs the season screens, false a standalone match.
+var season_mode: bool = true
+## The match on screen, or null before the season's first match.
 var sim: MatchSim
 var match_seed: int = DEFAULT_SEED
-## The home player panel, created in _ready() on the HUD layer.
+## The side you manage: its shouts on Q/W/E and its players on the panel. The other side is ShoutAI's.
+var player_team: int = 0
+## Your player panel, created in _ready() on the HUD layer.
 var panel: PlayerPanel
+## The season screens (season mode only), created in _ready() on a layer above the HUD.
+var flow: SeasonFlow
 
 var _balance: BalanceData
 var _speed: int = 1
@@ -62,6 +76,9 @@ var _goal_until_tick: int = -1
 ## The pitch rotation drawn this frame, in radians; eases toward target_tilt_angle().
 var _tilt_angle: float = 0.0
 var _managers: Array[ManagerData] = []
+## The two sides' names for the HUD, home first.
+var _team_names: PackedStringArray = PackedStringArray(["Home", "Away"])
+var _finish_reported: bool = false
 
 @onready var _hud: Label = $HUD/Label
 
@@ -71,7 +88,6 @@ func _ready() -> void:
 	for path in MANAGER_PATHS:
 		_managers.append(load(path) as ManagerData)
 	_origin = (PITCH_AREA - MatchSim.PITCH_SIZE * PX_PER_M) / 2.0
-	_start(DEFAULT_SEED)
 	_hud.clip_text = true  # the HUD line stays left of the panel, whatever its text
 	_hud.size.x = PITCH_AREA.x
 	panel = PlayerPanel.new()
@@ -80,9 +96,32 @@ func _ready() -> void:
 	panel.position = Vector2(PITCH_AREA.x, 0.0)
 	panel.size = Vector2(PANEL_WIDTH, PITCH_AREA.y)
 	$HUD.add_child(panel)
+	if not season_mode:
+		_start(DEFAULT_SEED)
+		return
+	$DebugOverlay.visible = false  # the game opens clean; F1 still shows it
+	var layer := CanvasLayer.new()
+	layer.layer = 2  # above the HUD
+	add_child(layer)
+	flow = SeasonFlow.new()
+	flow.view = self
+	flow.balance = _balance
+	layer.add_child(flow)
+	flow.start(randi())  # any run can be replayed from the seed the hub shows
+
+
+## Plays `match` on screen (season mode): you manage side `team`; `names` are the home and away sides' names. Emits
+## match_finished at full time.
+func play_match(match: MatchSim, team: int, names: PackedStringArray) -> void:
+	player_team = team
+	_team_names = names
+	_paused = false  # a stray Space in the menus mustn't start the match paused
+	_begin(match)
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if sim == null:
+		return
 	if event.is_action_pressed("toggle_pause"):
 		_paused = not _paused
 		if not _paused:
@@ -91,17 +130,20 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _paused and not sim.is_finished():
 			_advance()
 	elif event.is_action_pressed("restart_match"):
-		_start(match_seed + 1)
+		if not season_mode:
+			_start(match_seed + 1)
 	else:
 		for action: String in SPEED_ACTIONS:
 			if event.is_action_pressed(action):
 				_speed = SPEED_ACTIONS[action]
 		for slot in SHOUT_ACTIONS.size():
 			if event.is_action_pressed(SHOUT_ACTIONS[slot]):
-				sim.fire_shout(0, slot)  # refused, changing nothing, if unaffordable or on cooldown
+				sim.fire_shout(player_team, slot)  # refused, changing nothing, if unaffordable or on cooldown
 
 
 func _process(delta: float) -> void:
+	if sim == null:
+		return
 	if not _paused:
 		_acc += delta * _speed
 		var ticks := 0
@@ -114,11 +156,18 @@ func _process(delta: float) -> void:
 	_alpha = 1.0 if _paused or sim.is_finished() else _acc / TICK_LENGTH
 	var minute := int(sim.tick * SimTime.MATCH_SECONDS_PER_TICK / 60.0)
 	var state := "FT" if sim.is_finished() else ("paused" if _paused else "%dx" % _speed)
-	_hud.text = "%d - %d   %d'   pupils %d : %d   seed %d   %s" % [
-		sim.score[0], sim.score[1], minute, sim.pupils_on(0), sim.pupils_on(1), match_seed, state]
+	if season_mode:
+		_hud.text = "%s %d - %d %s   %d'   pupils %d : %d   %s" % [_team_names[0], sim.score[0], sim.score[1],
+			_team_names[1], minute, sim.pupils_on(0), sim.pupils_on(1), state]
+	else:
+		_hud.text = "%d - %d   %d'   pupils %d : %d   seed %d   %s" % [
+			sim.score[0], sim.score[1], minute, sim.pupils_on(0), sim.pupils_on(1), match_seed, state]
 	_tilt_angle = lerpf(target_tilt_angle(), _tilt_angle, exp(-delta / TILT_SMOOTH_SECONDS))  # real time, any speed
 	transform = pitch_transform(_tilt_angle)
 	queue_redraw()
+	if season_mode and sim.is_finished() and not _finish_reported:
+		_finish_reported = true
+		match_finished.emit()
 
 
 ## The pitch rotation the sim's tilt asks for, in radians. downhill_x() is the tilt normalised to full tilt and signed
@@ -154,20 +203,27 @@ func ball_screen() -> Vector2:
 	return to_screen(_prev_ball.lerp(_curr_ball, _alpha))
 
 
+## A standalone match (season mode off) from `new_seed`, home managed by you.
 func _start(new_seed: int) -> void:
 	match_seed = new_seed
-	sim = MatchSim.new(new_seed, _balance, _managers)
+	print("--- seed %d ---" % new_seed)
+	_begin(MatchSim.new(new_seed, _balance, _managers))
+
+
+func _begin(match: MatchSim) -> void:
+	sim = match
 	_acc = 0.0
 	_goal_until_tick = -1
+	_finish_reported = false
 	_snapshot()
 	_prev = _curr
 	_prev_ball = _curr_ball
-	print("--- seed %d ---" % new_seed)
 
 
 func _advance() -> void:
-	ShoutAI.act(sim, 1)
+	ShoutAI.act(sim, 1 - player_team)
 	var events := sim.step()
+	tick_advanced.emit()
 	_prev = _curr
 	_prev_ball = _curr_ball
 	_snapshot()
@@ -192,6 +248,8 @@ func _snapshot() -> void:
 
 
 func _draw() -> void:
+	if sim == null:
+		return
 	var pitch := MatchSim.PITCH_SIZE
 	draw_rect(Rect2(to_screen(Vector2.ZERO), pitch * PX_PER_M), GRASS_COLOR)
 	draw_rect(Rect2(to_screen(Vector2.ZERO), pitch * PX_PER_M), LINE_COLOR, false)

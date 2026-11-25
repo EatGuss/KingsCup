@@ -35,6 +35,8 @@ func _process(_delta: float) -> void:
 
 func _draw() -> void:
 	var sim := _view.sim
+	if sim == null:
+		return
 	var font := ThemeDB.fallback_font
 	for p in sim.players:
 		if not p.on_pitch:

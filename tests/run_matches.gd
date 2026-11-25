@@ -1,7 +1,8 @@
 extends SceneTree
 ## Headless batch of matches. Prints averages and fails (exit code 1) on broken invariants.
 ## godot_console --headless --script res://tests/run_matches.gd -- --seed 42 --matches 200
-## Match m is a mirror match: both sides get manager RACES[m % 3], and ShoutAI fires both sides' shouts.
+## Match m is a mirror match: both sides get manager RACES[m % 3], and ShoutAI fires both sides' shouts; SubAI makes
+## both sides' substitutions unless --subs off.
 
 const RACES: Array[String] = ["orc", "elf", "dwarf"]
 const ID_KEYS: Array[String] = ["to", "passer", "receiver", "assist_id", "victim"]
@@ -14,6 +15,8 @@ const PLAY_KINDS: Array[int] = [
 ]
 
 var _failed: bool = false
+## --subs off: no SubAI and no substitution output, so the batch prints exactly what it did before substitutions.
+var _subs: bool = true
 
 
 func _init() -> void:
@@ -26,6 +29,8 @@ func _init() -> void:
 				seed_base = args[i + 1].to_int()
 			"--matches":
 				matches = args[i + 1].to_int()
+			"--subs":
+				_subs = args[i + 1] != "off"
 
 	var balance := load("res://data/balance.tres") as BalanceData
 	if balance == null:
@@ -193,14 +198,14 @@ func _init() -> void:
 		hype_earned[0] / n, hype_earned[1] / n, hype_earned[2] / n, hype_earned[3] / n, hype_spent[0] / n,
 		hype_spent[1] / n])
 	print("at least one shout active: %.1f%% of ticks" % (100.0 * shout_ticks / maxi(ticks, 1)))
-	print("substitutions per match: %.2f (%.2f at halftime) | in-play windows %.2f | refused attempts %.2f | avg favour coming off %.1f"
-			% [subs / n, ht_subs / n, sub_windows / n, sub_refusals / n, off_favour / maxi(subs, 1)])
-	var sides_total := 2 * matches
-	print("substitution coverage (of %d team-matches): %d reached %d subs, %d used %d windows, %d used halftime, %d refused"
-			% [sides_total, reached_subs, balance.subs_per_match, reached_windows, balance.sub_windows, used_halftime,
-			had_refusal])
-	if matches > 0 and (reached_subs == 0 or reached_windows == 0 or used_halftime == 0 or had_refusal == 0):
-		_fail("the batch never reached a substitution cap or path (see the coverage line)")
+	if _subs:
+		print("substitutions per match: %.2f (%.2f at halftime) | in-play windows %.2f | refused attempts %.2f | avg favour coming off %.1f"
+				% [subs / n, ht_subs / n, sub_windows / n, sub_refusals / n, off_favour / maxi(subs, 1)])
+		print("substitution coverage (of %d team-matches): %d reached %d subs, %d used %d windows, %d used halftime, %d refused"
+				% [2 * matches, reached_subs, balance.subs_per_match, reached_windows, balance.sub_windows, used_halftime,
+				had_refusal])
+		if matches > 0 and (reached_subs == 0 or reached_windows == 0 or used_halftime == 0 or had_refusal == 0):
+			_fail("the batch never reached a substitution cap or path (see the coverage line)")
 	var by_race := []
 	for race in RACES.size():
 		var sides := float(maxi(2 * race_matches[race], 1))
@@ -266,7 +271,8 @@ func _init() -> void:
 		print("bench / on-pitch / tackle / role / target / flight / first-touch / favour / sent-off / pupil / tilt checks: OK")
 		print("dead-ball / restart-taker / set-piece / shot-outcome / ball-in-play checks: OK")
 		print("hype range / halftime reset / shout legality / buff bound / shout end checks: OK")
-		print("eleven-a-side / sub caps / sub at dead ball / no return / entry favour / no red sub / sub refusal checks: OK")
+		if _subs:  # with --subs off the output matches the batches from before substitutions
+			print("eleven-a-side / sub caps / sub at dead ball / no return / entry favour / no red sub / sub refusal checks: OK")
 	quit(1 if _failed else 0)
 
 
@@ -362,7 +368,7 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int, manager: Manager
 		ShoutAI.act(sim, 0)
 		ShoutAI.act(sim, 1)
 		for t in 2:
-			var refused := SubAI.act(sim, t)
+			var refused := SubAI.act(sim, t) if _subs else 0
 			sub_refusals[t] += refused
 			# A refusal is only right when a cap really stands in the way.
 			var full := sim.subs_made(t) + sim.queued_substitutions(t).size() >= balance.subs_per_match
