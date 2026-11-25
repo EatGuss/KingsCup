@@ -17,6 +17,11 @@ const PLAY_KINDS: Array[int] = [
 var _failed: bool = false
 ## --subs off: no SubAI and no substitution output, so the batch prints exactly what it did before substitutions.
 var _subs: bool = true
+## --squads off: identical average players, as before generated squads. On (the default), match m pits the league's
+## generated squads (seed --seed) against each other, cycling through all 56 home-and-away pairings.
+var _squads: bool = true
+var _club_squads: Array[Array] = []
+var _seed_base: int = 0
 
 
 func _init() -> void:
@@ -31,6 +36,8 @@ func _init() -> void:
 				matches = args[i + 1].to_int()
 			"--subs":
 				_subs = args[i + 1] != "off"
+			"--squads":
+				_squads = args[i + 1] != "off"
 
 	var balance := load("res://data/balance.tres") as BalanceData
 	if balance == null:
@@ -39,6 +46,11 @@ func _init() -> void:
 		return
 	var cooldown := SimTime.seconds_to_ticks(balance.tackle_cooldown_seconds)
 	var sources := MatchSim.FavourSource.size()
+	_seed_base = seed_base
+	if _squads:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed_base
+		_club_squads = SquadGen.generate(Season.load_clubs(), SquadGen.load_species(), balance, rng)
 	var managers: Array[ManagerData] = []
 	for race in RACES:
 		managers.append(load("res://data/managers/%s.tres" % race) as ManagerData)
@@ -177,6 +189,8 @@ func _init() -> void:
 	var n := float(maxi(matches, 1))
 	var held := float(maxi(possession[0] + possession[1], 1))
 	print("matches: %d  seed: %d" % [matches, seed_base])
+	if _squads:
+		print("squads: the league's generated squads (seed %d), all 56 home-and-away pairings in turn" % seed_base)
 	print("avg goals: %.2f  (home %.2f, away %.2f)" % [(goals[0] + goals[1]) / n, goals[0] / n, goals[1] / n])
 	print("possession: home %.1f%%  away %.1f%%" % [100.0 * possession[0] / held, 100.0 * possession[1] / held])
 	print("shots per match: %.1f" % (shots / n))
@@ -279,6 +293,11 @@ func _init() -> void:
 func _run(match_seed: int, balance: BalanceData, cooldown: int, manager: ManagerData) -> Dictionary:
 	var mirror: Array[ManagerData] = [manager, manager]
 	var sim := MatchSim.new(match_seed, balance, mirror)
+	if _squads:
+		var m := match_seed - _seed_base
+		var home := m % _club_squads.size()
+		var away := (home + 1 + (m / _club_squads.size()) % (_club_squads.size() - 1)) % _club_squads.size()
+		SquadGen.apply(sim, _club_squads[home], _club_squads[away])
 	var slot_of := {}  # shout id -> loadout slot
 	for slot in manager.shouts.size():
 		slot_of[manager.shouts[slot].id] = slot
@@ -611,7 +630,8 @@ func _run(match_seed: int, balance: BalanceData, cooldown: int, manager: Manager
 		if controlling >= 0:
 			if not sim.last_decision.is_empty() and sim.last_decision["holder"] == controlling:
 				_fail("seed %d tick %d: player %d decided during his first touch" % [match_seed, sim.tick - 1, controlling])
-			if not kickoff and sim.players[controlling].position != held_at:
+			# A kickoff places everyone, and a stoppage's substitution takes a player off to the bench.
+			if not kickoff and not subbed_now.has(controlling) and sim.players[controlling].position != held_at:
 				_fail("seed %d tick %d: player %d moved during his first touch" % [match_seed, sim.tick - 1, controlling])
 		if sim.ball.holder_id >= 0:
 			possession[sim.players[sim.ball.holder_id].team] += 1

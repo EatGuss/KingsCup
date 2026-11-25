@@ -161,8 +161,10 @@ func _draw_card(r: Rect2, p: PlayerState, off: bool, note: String) -> void:
 	draw_rect(r, CARD_OFF_COLOR if off else CARD_COLOR)
 	var text := TEXT_OFF_COLOR if off else TEXT_COLOR
 	var baseline := r.position.y + 2.0 + font.get_ascent(FONT_SIZE)
-	draw_string(font, Vector2(r.position.x + PAD, baseline), "%d %s" % [_shirt(p), _role_letter(p)],
-			HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, text)
+	var label := "%d %s" % [_shirt(p), _role_letter(p)]
+	if p.id < view.player_names.size():
+		label += "  " + view.player_names[p.id]
+	draw_string(font, Vector2(r.position.x + PAD, baseline), label, HORIZONTAL_ALIGNMENT_LEFT, 100.0, FONT_SIZE, text)
 	var right := r.end.x - PAD
 	if note != "":
 		draw_string(font, Vector2(right - 50.0, baseline), note, HORIZONTAL_ALIGNMENT_RIGHT, 50.0, FONT_SIZE,

@@ -124,10 +124,17 @@ extends Resource
 ## Either meter at or below sack_threshold: sacked. Both at or below smite_threshold: Panoptes smites you.
 @export var sack_threshold: float = 15.0
 @export var smite_threshold: float = 25.0
-# shortcut: identical squads told apart by club tier only, until species and generated squads exist.
-## Every attribute of a club's players shifts by (tier - tier_attr_neutral) * tier_attr_step; 4.5 is the mean tier.
-@export var tier_attr_step: float = 2.0
-@export var tier_attr_neutral: float = 4.5
+
+@export_group("Squads")
+## A generated player's quality: squad_quality_base + (club tier - squad_tier_neutral) * squad_quality_step. 4.5 is the
+## mean tier, so the league stays centred on the base.
+@export var squad_quality_base: float = 50.0
+@export var squad_quality_step: float = 2.0
+@export var squad_tier_neutral: float = 4.5
+## Each attribute is quality x its species weight, plus or minus up to this.
+@export var squad_attr_spread: int = 6
+## Chance a slot goes to the club's species lean, when that species can play the slot's line.
+@export var squad_lean_share: float = 0.6
 
 @export_group("Decisions")
 ## Max random bonus added to each option's score.

@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="SpeciesData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/species_data.gd" id="1_i2djh"]
+
+[resource]
+script = ExtResource("1_i2djh")
+id = "orc"
+display_name = "Orc"
+weights = Dictionary[String, float]({
+"composure": 0.7,
+"discipline": 0.5,
+"pace": 0.9,
+"stamina": 1.4,
+"strength": 1.6,
+"technique": 0.6,
+"vision": 0.6
+})
+caps = Dictionary[String, int]({
+"discipline": 55,
+"technique": 70,
+"vision": 65
+})
+overrides = Dictionary[String, float]({
+"determination": 1.5,
+"temperament": 0.4
+})
+lines = Array[String](["D", "M", "F"])
+names = Array[String](["Grusk", "Murg", "Skarr", "Throk", "Uzgash", "Drakka", "Krug", "Mozz", "Narg", "Ogg", "Rakh", "Thrag", "Urk", "Vorg", "Zug", "Brakk", "Dushk", "Garm", "Hruk", "Krazz", "Lugg", "Morg", "Nurz", "Rukk", "Skulg", "Tusk", "Ugrak", "Varg", "Grom", "Bazz"])

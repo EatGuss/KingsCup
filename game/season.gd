@@ -19,6 +19,8 @@ const NO_RESULT: Vector2i = Vector2i(-1, -1)
 
 var season_seed: int
 var clubs: Array[ClubData] = []
+## squads[club] is that club's 18 SquadGen.Players, generated for this season, in squad order.
+var squads: Array[Array] = []
 ## Your club (an index into clubs) and manager, once choose() has run.
 var player_club: int = -1
 var player_manager: ManagerData
@@ -41,7 +43,7 @@ var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _match_seeds: PackedInt64Array = PackedInt64Array()
 
 
-## Lays out the fixtures and match seeds for `p_clubs` from `p_seed`. Call choose() before playing.
+## Lays out the fixtures, match seeds and every club's squad for `p_clubs` from `p_seed`. Call choose() before playing.
 func _init(p_seed: int, balance: BalanceData, p_clubs: Array[ClubData]) -> void:
 	season_seed = p_seed
 	_balance = balance
@@ -50,6 +52,7 @@ func _init(p_seed: int, balance: BalanceData, p_clubs: Array[ClubData]) -> void:
 	_make_fixtures()
 	for k in MATCHDAYS * fixtures[0].size():
 		_match_seeds.append(_rng.randi())
+	squads = SquadGen.generate(clubs, SquadGen.load_species(), balance, _rng)
 	for day in fixtures:
 		var none: Array = []
 		none.resize(day.size())
@@ -112,18 +115,17 @@ func create_match(day: int, i: int) -> MatchSim:
 	var f: Vector2i = fixtures[day][i]
 	var managers: Array[ManagerData] = [_manager_of(f.x), _manager_of(f.y)]
 	var sim := MatchSim.new(_match_seeds[day * fixtures[day].size() + i], _balance, managers)
-	# shortcut: MatchSim has no squad input yet. Before the first step this is exactly as if it had built them so:
-	# its constructor reads no attributes and draws no random numbers.
-	for p in sim.players:
-		var shift := tier_shift(f.x if p.team == 0 else f.y)
-		for a in PlayerState.Attr.size():
-			p.base_attrs[a] = clampi(p.base_attrs[a] + shift, 1, 100)
+	SquadGen.apply(sim, squads[f.x], squads[f.y])
 	return sim
 
 
-## What club `club`'s tier adds to every attribute of its players: (tier - tier_attr_neutral) * tier_attr_step.
-func tier_shift(club: int) -> int:
-	return roundi((clubs[club].tier - _balance.tier_attr_neutral) * _balance.tier_attr_step)
+## The names of a match's players between clubs `home` and `away`, indexed by player id (home squad, then away).
+func player_names(home: int, away: int) -> PackedStringArray:
+	var names := PackedStringArray()
+	for club in [home, away]:
+		for p: SquadGen.Player in squads[club]:
+			names.append(p.name)
+	return names
 
 
 ## Call after every step of your match, from whichever loop plays it: counts its ticks and pupils for the Eye.

@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="SpeciesData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/species_data.gd" id="1_q3o2c"]
+
+[resource]
+script = ExtResource("1_q3o2c")
+id = "treefolk"
+display_name = "Treefolk"
+weights = Dictionary[String, float]({
+"composure": 1.5,
+"discipline": 1.3,
+"pace": 0.5,
+"stamina": 1.6,
+"strength": 1.5,
+"technique": 0.7,
+"vision": 1.1
+})
+caps = Dictionary[String, int]({
+"pace": 45,
+"technique": 70
+})
+overrides = Dictionary[String, float]({
+"natural_fitness": 1.8
+})
+lines = Array[String](["D", "M", "F"])
+names = Array[String](["Oakbark", "Ashroot", "Elmshade", "Birchwhisper", "Yewheart", "Hollowbough", "Mossback", "Rowan", "Thornwood", "Willowmere", "Alderknot", "Beechfall", "Cedarstand", "Hazelburr", "Larchbole", "Maplewane", "Pinebrow", "Sprucegrim", "Hornbeam", "Sallowmoor", "Ironbark", "Barkhide", "Deeproot", "Greenleaf", "Lichenfold", "Oldgnarl", "Rootfast", "Sapwood", "Timbermark", "Bramblehold"])

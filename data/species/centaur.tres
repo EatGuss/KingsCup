@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="SpeciesData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/species_data.gd" id="1_dae0p"]
+
+[resource]
+script = ExtResource("1_dae0p")
+id = "centaur"
+display_name = "Centaur"
+weights = Dictionary[String, float]({
+"composure": 0.9,
+"discipline": 1.2,
+"pace": 1.8,
+"stamina": 1.5,
+"strength": 1.1,
+"technique": 0.9,
+"vision": 0.9
+})
+caps = Dictionary[String, int]({
+"jumping_reach": 40,
+"technique": 75
+})
+lines = Array[String](["D", "M", "F"])
+names = Array[String](["Pholos", "Nessar", "Eurytos", "Hylaios", "Rhoikos", "Agrios", "Amykos", "Doupon", "Elatos", "Helops", "Kyllaros", "Lykos", "Mimas", "Oreios", "Peukeus", "Thereus", "Asbolos", "Bienor", "Dorylas", "Euagros", "Hippason", "Imbreus", "Medon", "Nephos", "Orneus", "Perimedes", "Rhoetus", "Stiphelos", "Teleboas", "Ureus"])

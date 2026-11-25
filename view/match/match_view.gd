@@ -55,6 +55,8 @@ var sim: MatchSim
 var match_seed: int = DEFAULT_SEED
 ## The side you manage: its shouts on Q/W/E and its players on the panel. The other side is ShoutAI's.
 var player_team: int = 0
+## The players' names by id, or empty (a standalone match has none).
+var player_names: PackedStringArray = PackedStringArray()
 ## Your player panel, created in _ready() on the HUD layer.
 var panel: PlayerPanel
 ## The season screens (season mode only), created in _ready() on a layer above the HUD.
@@ -110,11 +112,12 @@ func _ready() -> void:
 	flow.start(randi())  # any run can be replayed from the seed the hub shows
 
 
-## Plays `match` on screen (season mode): you manage side `team`; `names` are the home and away sides' names. Emits
-## match_finished at full time.
-func play_match(match: MatchSim, team: int, names: PackedStringArray) -> void:
+## Plays `match` on screen (season mode): you manage side `team`; `names` are the home and away sides' names and
+## `p_player_names` the players', by id. Emits match_finished at full time.
+func play_match(match: MatchSim, team: int, names: PackedStringArray, p_player_names: PackedStringArray) -> void:
 	player_team = team
 	_team_names = names
+	player_names = p_player_names
 	_paused = false  # a stray Space in the menus mustn't start the match paused
 	_begin(match)
 

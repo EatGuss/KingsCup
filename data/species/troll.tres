@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="SpeciesData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/species_data.gd" id="1_71tjv"]
+
+[resource]
+script = ExtResource("1_71tjv")
+id = "troll"
+display_name = "Troll"
+weights = Dictionary[String, float]({
+"composure": 1.2,
+"discipline": 0.9,
+"pace": 0.4,
+"stamina": 1.1,
+"strength": 1.8,
+"technique": 0.5,
+"vision": 0.7
+})
+caps = Dictionary[String, int]({
+"pace": 35,
+"technique": 55,
+"vision": 60
+})
+overrides = Dictionary[String, float]({
+"balance": 1.6
+})
+lines = Array[String](["G", "D", "M"])
+names = Array[String](["Ugmar", "Grondo", "Mungo", "Bogrot", "Durz", "Grimbo", "Kragga", "Lumpa", "Morgu", "Nobba", "Oggul", "Rokko", "Stomp", "Thudd", "Umbo", "Vork", "Wullo", "Yorg", "Zunk", "Bludd", "Clonk", "Drogg", "Flumm", "Gorr", "Hunk", "Krunk", "Lobb", "Mogra", "Ploddo", "Snorg"])

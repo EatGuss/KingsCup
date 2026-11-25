@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="SpeciesData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/species_data.gd" id="1_7s0cy"]
+
+[resource]
+script = ExtResource("1_7s0cy")
+id = "dwarf"
+display_name = "Dwarf"
+weights = Dictionary[String, float]({
+"composure": 1.3,
+"discipline": 1.5,
+"pace": 0.6,
+"stamina": 1.2,
+"strength": 1.4,
+"technique": 0.8,
+"vision": 1.0
+})
+caps = Dictionary[String, int]({
+"jumping_reach": 50,
+"pace": 45
+})
+overrides = Dictionary[String, float]({
+"marking": 1.4,
+"positioning": 1.4
+})
+lines = Array[String](["D", "M"])
+names = Array[String](["Brokk", "Eitri", "Durnik", "Gromli", "Hargin", "Kazrik", "Mordin", "Norri", "Orik", "Thorgar", "Ulfrik", "Brunmar", "Durgan", "Falgrim", "Gunnar", "Haldor", "Ingvar", "Korgan", "Magni", "Ragni", "Sigurd", "Torvald", "Vigdar", "Yngvi", "Bardin", "Dolgrim", "Fjalar", "Galdur", "Hrothi", "Skagi"])

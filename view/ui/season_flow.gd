@@ -31,7 +31,7 @@ var _match: MatchSim
 ## The table and meters before your current match, for the post-match screen.
 var _rows_before: Array[Dictionary] = []
 var _meters_before: Vector2
-var _squad_label: Label
+var _squad_grid: GridContainer
 
 
 func _ready() -> void:
@@ -86,10 +86,12 @@ func _show_club_select() -> void:
 		b.focus_entered.connect(_show_squad.bind(c))
 		if c == _pick_club:
 			first = b
-	var squad_col := VBoxContainer.new()
-	squad_col.custom_minimum_size.x = 150.0
-	row.add_child(squad_col)
-	_squad_label = _label(squad_col, "", SMALL_SIZE)
+	_squad_grid = GridContainer.new()
+	_squad_grid.columns = 4
+	_squad_grid.add_theme_constant_override("h_separation", 6)
+	_squad_grid.add_theme_constant_override("v_separation", 0)
+	_squad_grid.custom_minimum_size.x = 190.0
+	row.add_child(_squad_grid)
 	var race_col := VBoxContainer.new()
 	row.add_child(race_col)
 	_label(race_col, "Your manager", TEXT_SIZE, DIM)
@@ -120,14 +122,17 @@ func _start_button() -> Button:
 	return find_child("Start", true, false) as Button
 
 
-## Club `c`'s squad on the club select screen.
+## Club `c`'s squad on the club select screen: number and line, name, species, average attribute; the bench dimmed.
 func _show_squad(c: int) -> void:
-	var club := _clubs[c]
-	var rating := PlayerState.ATTR_AVERAGE + season.tier_shift(c)
-	var lines: PackedStringArray = ["%s squad (every attribute %d)" % [club.display_name, rating]]
-	for i in MatchSim.SQUAD_SIZE:
-		lines.append("%2d  %s%s" % [i + 1, _line_letter(i), "" if i < MatchSim.STARTERS else "   bench"])
-	_squad_label.text = "\n".join(lines)
+	for child in _squad_grid.get_children():
+		_squad_grid.remove_child(child)
+		child.queue_free()
+	var squad: Array = season.squads[c]
+	for i in squad.size():
+		var p: SquadGen.Player = squad[i]
+		var color := Color.WHITE if i < MatchSim.STARTERS else DIM
+		for cell in ["%d %s" % [i + 1, p.line], p.name, p.species.display_name, str(p.rating())]:
+			_label(_squad_grid, cell, SMALL_SIZE, color)
 
 
 func _on_start() -> void:
@@ -165,7 +170,7 @@ func _on_play() -> void:
 	get_viewport().gui_release_focus()  # Space must reach the match's pause, not a hidden button
 	hide()
 	view.play_match(_match, season.player_team(), PackedStringArray([_clubs[f.x].display_name,
-		_clubs[f.y].display_name]))
+		_clubs[f.y].display_name]), season.player_names(f.x, f.y))
 
 
 func _on_match_finished() -> void:
@@ -296,18 +301,6 @@ func _button(parent: Control, text: String, on_press: Callable) -> Button:
 	b.pressed.connect(on_press)
 	parent.add_child(b)
 	return b
-
-
-## G, D, M or F for squad index `i`: the starters' formation slots, then the bench's.
-func _line_letter(i: int) -> String:
-	var s := i if i < MatchSim.STARTERS else MatchSim.BENCH_ROLE_SLOTS[i - MatchSim.STARTERS]
-	if s == 0:
-		return "G"
-	if s in MatchSim.BACK_LINE_SLOTS:
-		return "D"
-	if s in MatchSim.MIDFIELD_SLOTS:
-		return "M"
-	return "F"
 
 
 func _ordinal(n: int) -> String:

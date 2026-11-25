@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="SpeciesData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/species_data.gd" id="1_sj6sw"]
+
+[resource]
+script = ExtResource("1_sj6sw")
+id = "elf"
+display_name = "Elf"
+weights = Dictionary[String, float]({
+"composure": 1.2,
+"discipline": 1.0,
+"pace": 1.1,
+"stamina": 0.8,
+"strength": 0.7,
+"technique": 1.7,
+"vision": 1.5
+})
+caps = Dictionary[String, int]({
+"jumping_reach": 65,
+"strength": 60
+})
+overrides = Dictionary[String, float]({
+"flair": 1.5,
+"work_rate": 0.6
+})
+lines = Array[String](["M"])
+names = Array[String](["Aelar", "Caladrel", "Elandor", "Faelyn", "Galion", "Ithrel", "Mirael", "Naerith", "Orlien", "Saelis", "Thalor", "Vaelor", "Yllian", "Belanor", "Cirelle", "Daelis", "Erevan", "Haelion", "Ilyndor", "Lirael", "Maelis", "Nythil", "Quelor", "Rhovan", "Sylvar", "Taeral", "Ulmeth", "Zephyrel", "Aerin", "Coraleth"])

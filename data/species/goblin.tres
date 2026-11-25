@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="SpeciesData" format=3]
+
+[ext_resource type="Script" path="res://data/defs/species_data.gd" id="1_hvab1"]
+
+[resource]
+script = ExtResource("1_hvab1")
+id = "goblin"
+display_name = "Goblin"
+weights = Dictionary[String, float]({
+"composure": 0.6,
+"discipline": 0.5,
+"pace": 1.7,
+"stamina": 0.9,
+"strength": 0.4,
+"technique": 1.0,
+"vision": 0.8
+})
+caps = Dictionary[String, int]({
+"composure": 65,
+"discipline": 60,
+"jumping_reach": 25,
+"strength": 40
+})
+overrides = Dictionary[String, float]({
+"agility": 1.6
+})
+lines = Array[String](["M", "F"])
+names = Array[String](["Snik", "Grib", "Nab", "Zitch", "Krik", "Wobb", "Skee", "Fizzle", "Gnash", "Pock", "Rikk", "Snerk", "Tibb", "Vrak", "Yip", "Zub", "Blix", "Crikk", "Drib", "Flim", "Gox", "Hob", "Jinx", "Kibb", "Lurk", "Mogg", "Nix", "Plink", "Quib", "Rattle"])
