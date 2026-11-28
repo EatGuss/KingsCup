@@ -73,6 +73,10 @@ func _process(_delta: float) -> bool:
 	if _frame < _restart_frame + PAUSED_FRAMES:
 		return false
 	_check(_view.sim.tick == 2, "expected tick 2 after two N presses while paused, got %d" % _view.sim.tick)
+	var frame := _view.beam_frame(0)
+	_view._process(MatchView.BEAM_FRAME_SECONDS * 1.5)  # 1-2 frames of real time, still paused
+	_check(_view.beam_frame(0) != frame and _view.sim.tick == 2, "the Grace beam didn't run on real time while paused")
+	_check(_view.beam_frame(1) == (_view.beam_frame(0) + 1) % MatchView.BEAM_FRAMES, "beams aren't offset by id")
 	_press(KEY_F1)
 	_check(not _overlay.visible, "F1 did not hide the overlay")
 	print("view smoke: FAIL" if _failed else "view smoke: OK")

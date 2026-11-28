@@ -56,6 +56,11 @@ const SHOUT_ARROW_TICKS: int = 4
 const SHOUT_ARROW_COLOR: Color = Color(1.0, 0.85, 0.3)
 ## Only your side's Graced players get a beam, if five at once ever swamp the pitch.
 const BEAMS_PLAYER_TEAM_ONLY: bool = false
+## The Grace beam's looping animation, grace_beam_0..N-1.png, a frame every BEAM_FRAME_SECONDS of real time.
+const BEAM_FRAMES: int = 9
+const BEAM_FRAME_SECONDS: float = 0.1
+## Pixels the beam's bottom edge sits below the player's centre, in pitch space: its pool is ground he stands in front of.
+const GRACE_BEAM_Y_OFFSET: float = 6.0
 ## Pitch rotation at full tilt (one team holding every pupil), with the downhill end lower on screen.
 const MAX_TILT_DEGREES: float = 10.0
 ## Time constant, in real seconds, of the drawn tilt chasing the sim's; it hides the 4 Hz tick steps.
@@ -100,7 +105,9 @@ var _managers: Array[ManagerData] = []
 ## The two sides' names for the HUD and banners, home first.
 var _team_names: PackedStringArray = PackedStringArray(["Home", "Away"])
 var _finish_reported: bool = false
-var _beam_texture: Texture2D
+var _beam_textures: Array[Texture2D] = []
+## Real seconds into the beam's loop, wrapped to one cycle.
+var _beam_clock: float = 0.0
 var _red_card_texture: Texture2D
 var _wretch_icon_texture: Texture2D
 ## RED and WRETCHED banners waiting to show, {"text", "icon"}, front first; the front one has _banner_left real seconds.
@@ -116,7 +123,8 @@ func _ready() -> void:
 	_balance = load("res://data/balance.tres") as BalanceData
 	for path in MANAGER_PATHS:
 		_managers.append(load(path) as ManagerData)
-	_beam_texture = load("res://assets/sprites/grace_beam.png") as Texture2D
+	for i in BEAM_FRAMES:
+		_beam_textures.append(load("res://assets/sprites/grace_beam_%d.png" % i) as Texture2D)
 	_red_card_texture = load("res://assets/sprites/card_red.png") as Texture2D
 	_wretch_icon_texture = load("res://assets/sprites/wretch_icon.png") as Texture2D
 	_origin = (PITCH_AREA - MatchSim.PITCH_SIZE * PX_PER_M) / 2.0
@@ -205,6 +213,7 @@ func _process(delta: float) -> void:
 			sim.score[0], sim.score[1], minute, sim.pupils_on(0), sim.pupils_on(1), match_seed, state]
 	_tilt_angle = lerpf(target_tilt_angle(), _tilt_angle, exp(-delta / TILT_SMOOTH_SECONDS))  # real time, any speed
 	transform = pitch_transform(_tilt_angle)
+	_beam_clock = fmod(_beam_clock + delta, BEAM_FRAMES * BEAM_FRAME_SECONDS)  # real time, any speed or paused
 	if not _banners.is_empty() and sim.tick > _goal_until_tick:  # real time, any speed or paused; GOAL! goes first
 		_banner_left -= delta
 		if _banner_left <= 0.0:
@@ -232,6 +241,11 @@ func pitch_transform(angle: float) -> Transform2D:
 ## True while play is paused: by Space, or by the view itself at halftime.
 func is_paused() -> bool:
 	return _paused
+
+
+## The Grace beam frame player `id` shows now: the shared loop, offset by his id so the beams don't pulse in lockstep.
+func beam_frame(id: int) -> int:
+	return (int(_beam_clock / BEAM_FRAME_SECONDS) + id) % BEAM_FRAMES
 
 
 ## Pitch metres to this node's pixels.
@@ -326,11 +340,11 @@ func _draw() -> void:
 		_draw_box(end, -inward, GOAL_SIZE)  # the goal sits behind the line
 
 	# Grace beams first, behind every circle; in pitch space, so they lean with the tilt. The pool at the texture's foot
-	# sits on the player.
-	var beam := _beam_texture.get_size()
+	# falls just below the player.
 	for p in sim.players:
 		if p.on_pitch and p.is_graced and (p.team == player_team or not BEAMS_PLAYER_TEAM_ONLY):
-			draw_texture(_beam_texture, player_screen(p.id) - Vector2(beam.x / 2.0, beam.y - 2.0))
+			var beam := _beam_textures[beam_frame(p.id)]
+			draw_texture(beam, player_screen(p.id) - Vector2(beam.get_width() / 2.0, beam.get_height() - GRACE_BEAM_Y_OFFSET))
 	for p in sim.players:
 		if not p.on_pitch:
 			continue
