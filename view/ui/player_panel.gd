@@ -1,25 +1,24 @@
 class_name PlayerPanel
 extends Control
-## The column right of the pitch: a card per formation slot of your side, view.player_team (number, role, favour bar,
-## Grace, Wretch, sent off,
-## queued substitution), then hype and the three shout buttons. Clicking a card opens the bench over the cards; clicking
-## a bench player queues the swap; Esc or the card being replaced closes it; clicking a queued card cancels it.
-## Reads the sim; its only writes go through fire_shout(), queue_substitution() and cancel_substitution().
-## MatchView creates it under the HUD layer; clicks arrive in _gui_input() already in this control's coordinates.
+## The bar along the bottom: a card per formation slot of your side, view.player_team (number, role, favour bar, name,
+## Grace, Wretch, sent off, queued substitution). Clicking a card opens the bench as a row of cards just above the bar;
+## clicking a bench player queues the swap; Esc or the card being replaced closes it; clicking a queued card cancels
+## it. Reads the sim; its only writes go through queue_substitution() and cancel_substitution() (shouts are ShoutBar's).
+## MatchView creates it under the HUD layer, 96 px tall: the bar is the bottom half, the bench row the top half. Clicks
+## arrive in _gui_input() in this control's coordinates; with the bench closed, clicks above the bar pass through.
 
 const CARDS: int = 11
-const CARD_HEIGHT: float = 26.0
-const PAD: float = 4.0
-const FONT_SIZE: int = 10
-const SMALL_FONT_SIZE: int = 9
-const BAR_WIDTH: float = 120.0
-const BAR_HEIGHT: float = 6.0
-const HYPE_ROW_HEIGHT: float = 12.0
-const BUTTON_HEIGHT: float = 18.0
-const GAP: float = 2.0
+const CARD_SIZE: Vector2 = Vector2(56.0, 44.0)
+const GUTTER: float = 2.0
+## The bar's top, in local coordinates; the bench row sits above it.
+const BAR_TOP: float = 48.0
+const PAD: float = 3.0
+const FONT_SIZE: int = 9
+const SMALL_FONT_SIZE: int = 8
+const BAR_WIDTH: float = 36.0
+const BAR_HEIGHT: float = 5.0
 ## A favour bar shows red below this: the warning band above the Wretch threshold (the W marker shows a Wretch).
 const FAVOUR_WARNING: float = 25.0
-const SHOUT_KEYS: Array[String] = ["Q", "W", "E"]  # by slot, matching the shout_1..3 actions
 const WRETCH_LETTERS: Array[String] = ["", "H", "T", "A", "L"]  # by PlayerState.WretchPart
 const PANEL_COLOR: Color = Color("1b1f24")
 const CARD_COLOR: Color = Color("2a3038")
@@ -32,20 +31,18 @@ const BAR_GREY: Color = Color("9aa0a8")
 const BAR_GOLD: Color = Color("f2c53d")
 const GRACE_COLOR: Color = Color(1.0, 0.85, 0.3)
 const WRETCH_COLOR: Color = Color(0.75, 0.3, 1.0)
-const BUTTON_COLOR: Color = Color("3d5a8a")
-const BUTTON_OFF_COLOR: Color = Color("2a2f36")
 
 var view: MatchView
 var balance: BalanceData
 
-## The home player whose replacement is being picked (the bench is open over the cards), or -1.
+## Your player whose replacement is being picked (the bench row is open), or -1.
 var _choosing: int = -1
-## The sim the panel last drew; R replaces it, which closes the bench.
+## The sim the panel last drew; a new match closes the bench.
 var _sim_seen: MatchSim
 
 
 func _ready() -> void:
-	mouse_filter = Control.MOUSE_FILTER_STOP
+	mouse_filter = Control.MOUSE_FILTER_PASS  # clicks it doesn't accept (above the closed bar) go on through
 
 
 func _process(_delta: float) -> void:
@@ -55,9 +52,14 @@ func _process(_delta: float) -> void:
 	queue_redraw()
 
 
-## Local rect of card `i` (0 at the top). With the bench open, row 0 is the player being replaced and rows 1-7 the bench.
+## Local rect of the bar's card `i` (slot i, 0 at the left).
 func card_rect(i: int) -> Rect2:
-	return Rect2(0.0, i * CARD_HEIGHT, size.x, CARD_HEIGHT - 1.0)
+	return Rect2(Vector2(GUTTER + i * (CARD_SIZE.x + GUTTER), BAR_TOP + GUTTER), CARD_SIZE)
+
+
+## Local rect of card `k` in the open bench row: 0 is the player being replaced, 1-7 the bench.
+func bench_rect(k: int) -> Rect2:
+	return Rect2(Vector2(GUTTER + k * (CARD_SIZE.x + GUTTER), GUTTER), CARD_SIZE)
 
 
 ## Your player on card `i` (slot i): whoever holds that slot on the pitch, else the player sent off from it.
@@ -71,7 +73,7 @@ func card_player(i: int) -> PlayerState:
 	return off
 
 
-## Your bench as the open bench shows it, in squad order: everyone off the pitch who wasn't sent off.
+## Your bench as the open bench row shows it, in squad order: everyone off the pitch who wasn't sent off.
 func bench_players() -> Array[PlayerState]:
 	var list: Array[PlayerState] = []
 	for p in view.sim.players:
@@ -80,42 +82,38 @@ func bench_players() -> Array[PlayerState]:
 	return list
 
 
-## True while the bench is open over the cards.
+## True while the bench row is open.
 func is_choosing() -> bool:
 	return _choosing >= 0
-
-
-## Local rect of the button for shout `slot`.
-func shout_rect(slot: int) -> Rect2:
-	var top := CARDS * CARD_HEIGHT + GAP + HYPE_ROW_HEIGHT + GAP
-	return Rect2(GAP, top + slot * (BUTTON_HEIGHT + GAP), size.x - 2.0 * GAP, BUTTON_HEIGHT)
 
 
 func _gui_input(event: InputEvent) -> void:
 	var click := event as InputEventMouseButton
 	if click == null or not click.pressed or click.button_index != MOUSE_BUTTON_LEFT or view.sim == null:
 		return
-	accept_event()
 	var sim := view.sim
-	for slot in MatchSim.SHOUT_SLOTS:
-		if shout_rect(slot).has_point(click.position):
-			sim.fire_shout(view.player_team, slot)  # refused, changing nothing, if not ready or unaffordable
-			return
-	var row := int(click.position.y / CARD_HEIGHT)
+	var pos := click.position
 	if _choosing >= 0:
+		accept_event()
 		var bench := bench_players()
-		if row >= 1 and row <= bench.size():
-			sim.queue_substitution(view.player_team, _choosing, bench[row - 1].id)  # refused, changing nothing, if not allowed
-		if row <= bench.size():
-			_choosing = -1  # a pick, or the player being replaced (row 0): the bench closes
+		for k in bench.size() + 1:
+			if bench_rect(k).has_point(pos):
+				if k > 0:
+					sim.queue_substitution(view.player_team, _choosing, bench[k - 1].id)  # refused if not allowed
+				_choosing = -1  # a pick, or the player being replaced: the row closes
+				return
+		if pos.y >= BAR_TOP:
+			_choosing = -1  # a click on the bar closes it too
 		return
-	if row >= CARDS:
-		return
-	var p := card_player(row)
-	if p == null or not p.on_pitch:
-		return
-	if not sim.cancel_substitution(view.player_team, p.id):  # clicking a queued player takes him off the queue
-		_choosing = p.id
+	for i in CARDS:
+		if card_rect(i).has_point(pos):
+			accept_event()
+			var p := card_player(i)
+			if p != null and p.on_pitch and not sim.cancel_substitution(view.player_team, p.id):  # a queued card cancels
+				_choosing = p.id
+			return
+	if pos.y >= BAR_TOP:
+		accept_event()  # the bar's gutters are still the bar
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -128,85 +126,69 @@ func _draw() -> void:
 	var sim := view.sim
 	if sim == null:
 		return
-	draw_rect(Rect2(Vector2.ZERO, size), PANEL_COLOR)
+	draw_rect(Rect2(0.0, BAR_TOP, size.x, size.y - BAR_TOP), PANEL_COLOR)
 	var queued := {}  # out id -> in id
 	var queued_in := {}
 	for q: Dictionary in sim.queued_substitutions(view.player_team):
 		queued[q["out"]] = q["in"]
 		queued_in[q["in"]] = true
+	for i in CARDS:
+		var p := card_player(i)
+		var note := ""
+		if p.is_sent_off:
+			note = "OFF"
+		elif queued.has(p.id):
+			note = "->%d" % _shirt(sim.players[queued[p.id]])
+		_draw_card(card_rect(i), p, p.is_sent_off, note)
 	if _choosing >= 0:
-		var r := card_rect(0)
-		_draw_card(r, sim.players[_choosing], false, "for")
-		draw_rect(r, GRACE_COLOR, false)
 		var bench := bench_players()
-		for i in bench.size():
-			var p := bench[i]
-			var note := "out" if p.is_subbed_off else ("queued" if queued_in.has(p.id) else "")
-			_draw_card(card_rect(i + 1), p, note != "", note)
-	else:
-		for i in CARDS:
-			var p := card_player(i)
-			var note := ""
-			if p.is_sent_off:
-				note = "OFF"
-			elif queued.has(p.id):
-				note = "-> %d" % _shirt(sim.players[queued[p.id]])
-			_draw_card(card_rect(i), p, p.is_sent_off, note)
-	_draw_shouts(sim)
+		draw_rect(Rect2(0.0, 0.0, bench_rect(bench.size()).end.x + GUTTER, BAR_TOP), PANEL_COLOR)
+		_draw_card(bench_rect(0), sim.players[_choosing], false, "for")
+		draw_rect(bench_rect(0), GRACE_COLOR, false)
+		for k in bench.size():
+			var p := bench[k]
+			var note := "out" if p.is_subbed_off else ("in" if queued_in.has(p.id) else "")
+			_draw_card(bench_rect(k + 1), p, note != "", note)
 
 
 ## A card for `p`: greyed if `off`, with `note` (sent off, queued, ...) in place of the Grace and Wretch markers.
+## Row 1 shirt, role and markers; row 2 the favour bar; row 3 the name.
 func _draw_card(r: Rect2, p: PlayerState, off: bool, note: String) -> void:
 	var font := ThemeDB.fallback_font
 	draw_rect(r, CARD_OFF_COLOR if off else CARD_COLOR)
 	var text := TEXT_OFF_COLOR if off else TEXT_COLOR
-	var baseline := r.position.y + 2.0 + font.get_ascent(FONT_SIZE)
-	var label := "%d %s" % [_shirt(p), _role_letter(p)]
-	if p.id < view.player_names.size():
-		label += "  " + view.player_names[p.id]
-	draw_string(font, Vector2(r.position.x + PAD, baseline), label, HORIZONTAL_ALIGNMENT_LEFT, 100.0, FONT_SIZE, text)
+	var baseline := r.position.y + 1.0 + font.get_ascent(FONT_SIZE)
+	draw_string(font, Vector2(r.position.x + PAD, baseline), "%d %s" % [_shirt(p), _role_letter(p)],
+			HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, text)
 	var right := r.end.x - PAD
 	if note != "":
-		draw_string(font, Vector2(right - 50.0, baseline), note, HORIZONTAL_ALIGNMENT_RIGHT, 50.0, FONT_SIZE,
+		draw_string(font, Vector2(right - 30.0, baseline), note, HORIZONTAL_ALIGNMENT_RIGHT, 30.0, SMALL_FONT_SIZE,
 				text if off else GRACE_COLOR)
 	elif p.is_wretch:
-		draw_string(font, Vector2(right - 30.0, baseline), "W" + WRETCH_LETTERS[p.wretch_part], HORIZONTAL_ALIGNMENT_RIGHT,
-				30.0, FONT_SIZE, WRETCH_COLOR)
+		draw_string(font, Vector2(right - 20.0, baseline), "W" + WRETCH_LETTERS[p.wretch_part], HORIZONTAL_ALIGNMENT_RIGHT,
+				20.0, FONT_SIZE, WRETCH_COLOR)
 	elif p.is_graced:  # the Eye watching him
-		var eye := Vector2(right - 4.0, r.position.y + 7.0)
+		var eye := Vector2(right - 4.0, r.position.y + 6.0)
 		draw_arc(eye, 3.5, 0.0, TAU, 12, GRACE_COLOR)
 		draw_circle(eye, 1.5, GRACE_COLOR)
-	var bar := Rect2(r.position.x + PAD, r.position.y + 15.0, BAR_WIDTH, BAR_HEIGHT)
+	var bar := Rect2(r.position.x + PAD, r.position.y + 16.0, BAR_WIDTH, BAR_HEIGHT)
 	draw_rect(bar, BAR_BACK_COLOR)
 	var fill := bar
 	fill.size.x = BAR_WIDTH * clampf(p.favour / 100.0, 0.0, 1.0)
 	draw_rect(fill, TEXT_OFF_COLOR if off else _favour_color(p.favour))
-	draw_string(font, Vector2(bar.end.x + PAD, bar.end.y + 1.0), "%d" % roundi(p.favour), HORIZONTAL_ALIGNMENT_LEFT, -1,
+	draw_string(font, Vector2(bar.end.x + 2.0, bar.end.y + 1.0), "%d" % roundi(p.favour), HORIZONTAL_ALIGNMENT_LEFT, -1,
 			SMALL_FONT_SIZE, text)
+	if p.id < view.player_names.size():
+		draw_string(font, Vector2(r.position.x + PAD, r.end.y - 6.0), _fit(view.player_names[p.id], r.size.x - 2.0 * PAD),
+				HORIZONTAL_ALIGNMENT_LEFT, -1, SMALL_FONT_SIZE, text)
 
 
-func _draw_shouts(sim: MatchSim) -> void:
+## `text` cut down to fit `width` pixels at SMALL_FONT_SIZE.
+func _fit(text: String, width: float) -> String:
 	var font := ThemeDB.fallback_font
-	var top := CARDS * CARD_HEIGHT + GAP
-	draw_string(font, Vector2(PAD, top + font.get_ascent(FONT_SIZE)), "hype %d" % sim.hype(view.player_team), HORIZONTAL_ALIGNMENT_LEFT, -1,
-			FONT_SIZE, TEXT_COLOR)
-	var bar := Rect2(56.0, top + 3.0, size.x - 56.0 - PAD, BAR_HEIGHT)
-	draw_rect(bar, BAR_BACK_COLOR)
-	var fill := bar
-	fill.size.x = bar.size.x * clampf(float(sim.hype(view.player_team)) / maxi(balance.hype_max, 1), 0.0, 1.0)
-	draw_rect(fill, BAR_GOLD)
-	var list := sim.shouts(view.player_team)
-	for slot in mini(list.size(), MatchSim.SHOUT_SLOTS):
-		var s := list[slot]
-		var r := shout_rect(slot)
-		var on := sim.can_fire_shout(view.player_team, slot)
-		draw_rect(r, BUTTON_COLOR if on else BUTTON_OFF_COLOR)
-		var text := TEXT_COLOR if on else TEXT_OFF_COLOR
-		var baseline := r.position.y + (r.size.y + font.get_ascent(FONT_SIZE) - font.get_descent(FONT_SIZE)) / 2.0
-		draw_string(font, Vector2(r.position.x + PAD, baseline), "%s  %s" % [SHOUT_KEYS[slot], s.display_name],
-				HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, text)
-		draw_string(font, Vector2(r.end.x - PAD - 20.0, baseline), "%d" % s.hype_cost, HORIZONTAL_ALIGNMENT_RIGHT, 20.0,
-				FONT_SIZE, text)
+	while text.length() > 1 and font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, SMALL_FONT_SIZE).x > width:
+		text = text.left(-1)
+	return text
 
 
 func _favour_color(favour: float) -> Color:

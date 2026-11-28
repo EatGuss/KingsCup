@@ -6,6 +6,7 @@
 script = ExtResource("1_nng3d")
 id = "perfect_form"
 display_name = "Perfect Form"
+short_name = "FORM"
 hype_cost = 5
 attr_deltas = Dictionary[int, int]({
 2: 12,

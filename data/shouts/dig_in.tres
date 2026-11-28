@@ -6,6 +6,7 @@
 script = ExtResource("1_ahfjg")
 id = "dig_in"
 display_name = "Dig In"
+short_name = "DIG"
 hype_cost = 2
 attr_deltas = Dictionary[int, int]({
 1: 5,

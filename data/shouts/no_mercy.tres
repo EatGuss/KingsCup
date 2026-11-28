@@ -6,6 +6,7 @@
 script = ExtResource("1_w30bd")
 id = "no_mercy"
 display_name = "No Mercy"
+short_name = "MERCY"
 hype_cost = 2
 attr_deltas = Dictionary[int, int]({
 1: 5,

@@ -6,6 +6,7 @@
 script = ExtResource("1_hradw")
 id = "blood_and_mud"
 display_name = "Blood and Mud"
+short_name = "BLOOD"
 hype_cost = 4
 attr_deltas = Dictionary[int, int]({
 1: 8,

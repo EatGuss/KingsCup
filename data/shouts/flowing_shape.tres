@@ -6,6 +6,7 @@
 script = ExtResource("1_pup1s")
 id = "flowing_shape"
 display_name = "Flowing Shape"
+short_name = "FLOW"
 hype_cost = 3
 target = 2
 attr_deltas = Dictionary[int, int]({

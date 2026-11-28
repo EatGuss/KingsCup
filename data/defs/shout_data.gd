@@ -9,6 +9,8 @@ enum Target { ONE_PLAYER, LINE_DEFENCE, LINE_MIDFIELD, TEAM }
 
 @export var id: String = ""
 @export var display_name: String = ""
+## A word or two for the in-match shout buttons ("BLOOD").
+@export var short_name: String = ""
 @export var hype_cost: int = 1
 @export var target: Target = Target.TEAM
 ## Added to each target's attributes while the shout lasts. Shouts on the same attribute don't stack: the largest

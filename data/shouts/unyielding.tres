@@ -6,6 +6,7 @@
 script = ExtResource("1_2tupf")
 id = "unyielding"
 display_name = "Unyielding"
+short_name = "UNYIELD"
 hype_cost = 4
 attr_deltas = Dictionary[int, int]({
 1: 10

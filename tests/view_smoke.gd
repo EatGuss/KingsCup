@@ -44,9 +44,9 @@ func _process(_delta: float) -> bool:
 			var drop := (t * _view.to_screen(Vector2(MatchSim.PITCH_SIZE.x, 0.0))).y - (t * _view.to_screen(Vector2.ZERO)).y
 			_check(signf(drop) == signf(downhill), "pitch tilts the wrong way: downhill %+.2f, +x end drop %+.1f px"
 					% [downhill, drop])
-		var hud := _view.get_node("HUD/Label") as Label
-		_check(hud.get_global_rect().end.x <= MatchView.PITCH_AREA.x, "HUD line reaches x %.0f, under the panel"
-				% hud.get_global_rect().end.x)
+		var hud := (_view.get_node("HUD/Label") as Label).get_global_rect()
+		_check(Rect2(Vector2.ZERO, MatchView.PITCH_AREA).encloses(hud) and not hud.intersects(_view.shout_bar.get_global_rect()),
+				"HUD line at %s leaves the pitch area or meets the shout strip" % hud)
 		if _view.is_paused():  # only the view's own halftime pause happens during the match
 			_halftime_pauses += 1
 			_check(_view.sim.attack_dir(0) < 0.0, "view paused at tick %d, not at halftime" % _view.sim.tick)
@@ -80,12 +80,12 @@ func _process(_delta: float) -> bool:
 	return true
 
 
-## A real click on the panel's first shout button fires it: proves the click reaches the panel in its own coordinates.
+## A real click on the shout strip's first button fires it: proves the click reaches it in its own coordinates.
 func _check_shout_click() -> void:
 	_shout_clicked = true
 	var sim := _view.sim
 	var before := sim.active_shouts.size()
-	_click(_view.panel.position + _view.panel.shout_rect(0).get_center())
+	_click(_view.shout_bar.position + _view.shout_bar.shout_rect(0).get_center())
 	_check(not sim.can_fire_shout(0, 0) and sim.active_shouts.size() == before + 1,
 			"clicking the first shout button at tick %d didn't fire it" % sim.tick)
 
@@ -103,15 +103,15 @@ func _check_halftime_sub() -> void:
 	_press(KEY_ESCAPE)
 	_check(not panel.is_choosing() and _view.sim.queued_substitutions(0).is_empty(), "Esc didn't close the bench untouched")
 	_click(card)
-	_click(panel.position + panel.card_rect(1).get_center())  # row 1 of the open bench: its first player
+	_click(panel.position + panel.bench_rect(1).get_center())  # the open bench row's first player
 	_check(not panel.is_choosing() and _view.sim.queued_substitutions(0).size() == 1,
 			"picking a bench player didn't queue a substitution")
 
 
-## At full tilt either way, all four pitch corners (where a ball on a corner flag sits) are inside the pitch area,
-## clear of the panel.
+## At full tilt either way, all four pitch corners (where a ball on a corner flag sits) are inside the pitch area with
+## 4 px to spare, clear of the bar.
 func _check_corners() -> void:
-	var screen := Rect2(Vector2.ZERO, MatchView.PITCH_AREA)
+	var screen := Rect2(Vector2.ZERO, MatchView.PITCH_AREA).grow(-4.0)
 	var size := MatchSim.PITCH_SIZE
 	for angle: float in [deg_to_rad(MatchView.MAX_TILT_DEGREES), -deg_to_rad(MatchView.MAX_TILT_DEGREES)]:
 		var t := _view.pitch_transform(angle)

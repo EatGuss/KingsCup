@@ -6,6 +6,7 @@
 script = ExtResource("1_mg0bu")
 id = "brace"
 display_name = "Brace"
+short_name = "BRACE"
 target = 1
 attr_deltas = Dictionary[int, int]({
 1: 6

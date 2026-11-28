@@ -6,6 +6,7 @@
 script = ExtResource("1_g84sh")
 id = "precision"
 display_name = "Precision"
+short_name = "PRECISE"
 hype_cost = 2
 target = 0
 attr_deltas = Dictionary[int, int]({

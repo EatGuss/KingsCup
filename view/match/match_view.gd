@@ -7,7 +7,8 @@ extends Node2D
 ## Keys (Input Map): Space pause, N step one tick while paused, 1/2/3 = 1x/2x/4x, R restart with seed + 1 (standalone
 ## only), Q/W/E fire your shouts in slots 1-3. ShoutAI manages the other side. The view pauses itself at halftime.
 ## The DebugOverlay child toggles itself with F1.
-## The pitch fills PITCH_AREA on the left; the PlayerPanel (created here, on the HUD layer) fills the column right of it.
+## The pitch fills PITCH_AREA at the top; the PlayerPanel bar runs along the bottom, and the ShoutBar strip and HUD line
+## overlay the pitch area's top corners (all created here, on the HUD layer).
 ## The whole node (pitch, players, ball, overlay) tilts with the sim; the HUD and the GOAL!/restart text stay level.
 
 const DEFAULT_SEED: int = 42
@@ -18,11 +19,17 @@ const SPEED_ACTIONS: Dictionary = {"speed_1x": 1, "speed_2x": 2, "speed_4x": 4}
 const SHOUT_ACTIONS: Array[String] = ["shout_1", "shout_2", "shout_3"]  # by loadout slot
 # shortcut: fixed managers until club select exists.
 const MANAGER_PATHS: Array[String] = ["res://data/managers/orc.tres", "res://data/managers/elf.tres"]
-## The left part of the 640x360 viewport that holds the pitch and the HUD line; the panel takes the rest.
-const PITCH_AREA: Vector2 = Vector2(480.0, 360.0)
-const PANEL_WIDTH: float = 160.0
-## Fits the pitch rotated by MAX_TILT_DEGREES into PITCH_AREA: at 10 deg its bounding box is 115.2 x 85.2 m, so <= 4.22.
-const PX_PER_M: float = 4.0
+## The top part of the 640x360 viewport that holds the pitch, the HUD line and the shout strip; the bar takes the rest.
+const PITCH_AREA: Vector2 = Vector2(640.0, 312.0)
+const BAR_HEIGHT: float = 48.0
+## The largest two-decimal scale that fits the pitch rotated by MAX_TILT_DEGREES into PITCH_AREA with 4 px to spare:
+## at 10 deg its bounding box is 115.21 x 85.20 m, and (312 - 8) / 85.20 = 3.568 (the width allows 5.49).
+const PX_PER_M: float = 3.56
+## Shading across a tilted pitch so it reads as a slope: black at the raised end, white at the downhill end, at these
+## opacities at full tilt (scaled like the tilt angle), clear in the middle; under the lines so they stay sharp.
+const SLOPE_SHADE_DARK: float = 0.25
+const SLOPE_SHADE_LIGHT: float = 0.12
+const HUD_FONT_SIZE: int = 10
 # Placeholder look until sprites exist: sizes in pixels, pitch markings in metres.
 const PLAYER_RADIUS: float = 4.0
 const BALL_RADIUS: float = 1.5
@@ -57,8 +64,9 @@ var match_seed: int = DEFAULT_SEED
 var player_team: int = 0
 ## The players' names by id, or empty (a standalone match has none).
 var player_names: PackedStringArray = PackedStringArray()
-## Your player panel, created in _ready() on the HUD layer.
+## Your player panel (the bottom bar) and shout strip (the pitch's top-left), created in _ready() on the HUD layer.
 var panel: PlayerPanel
+var shout_bar: ShoutBar
 ## The season screens (season mode only), created in _ready() on a layer above the HUD.
 var flow: SeasonFlow
 
@@ -90,13 +98,21 @@ func _ready() -> void:
 	for path in MANAGER_PATHS:
 		_managers.append(load(path) as ManagerData)
 	_origin = (PITCH_AREA - MatchSim.PITCH_SIZE * PX_PER_M) / 2.0
-	_hud.clip_text = true  # the HUD line stays left of the panel, whatever its text
-	_hud.size.x = PITCH_AREA.x
+	shout_bar = ShoutBar.new()
+	shout_bar.view = self
+	shout_bar.balance = _balance
+	$HUD.add_child(shout_bar)
+	# The HUD line sits top-right, right of the shout strip and clear of the bar, clipped whatever its text.
+	_hud.clip_text = true
+	_hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_hud.add_theme_font_size_override("font_size", HUD_FONT_SIZE)
+	_hud.position = Vector2(shout_bar.size.x + 4.0, 2.0)
+	_hud.size = Vector2(PITCH_AREA.x - _hud.position.x - 4.0, HUD_FONT_SIZE + 4.0)
 	panel = PlayerPanel.new()
 	panel.view = self
 	panel.balance = _balance
-	panel.position = Vector2(PITCH_AREA.x, 0.0)
-	panel.size = Vector2(PANEL_WIDTH, PITCH_AREA.y)
+	panel.position = Vector2(0.0, PITCH_AREA.y - PlayerPanel.BAR_TOP)  # its bench row opens above the bar
+	panel.size = Vector2(PITCH_AREA.x, PlayerPanel.BAR_TOP + BAR_HEIGHT)
 	$HUD.add_child(panel)
 	if not season_mode:
 		_start(DEFAULT_SEED)
@@ -255,6 +271,7 @@ func _draw() -> void:
 		return
 	var pitch := MatchSim.PITCH_SIZE
 	draw_rect(Rect2(to_screen(Vector2.ZERO), pitch * PX_PER_M), GRASS_COLOR)
+	_draw_slope_shade()
 	draw_rect(Rect2(to_screen(Vector2.ZERO), pitch * PX_PER_M), LINE_COLOR, false)
 	draw_line(to_screen(Vector2(MatchSim.CENTRE.x, 0.0)), to_screen(Vector2(MatchSim.CENTRE.x, pitch.y)), LINE_COLOR)
 	draw_arc(to_screen(MatchSim.CENTRE), CENTRE_CIRCLE_RADIUS * PX_PER_M, 0.0, TAU, 48, LINE_COLOR)
@@ -285,6 +302,26 @@ func _draw() -> void:
 
 
 ## A box centred on the goal at goal-line x `end`, `size.x` deep in direction `dir` and `size.y` wide.
+## Shading that makes the tilt read as a slope rather than a crooked camera: dark toward the raised end, light toward
+## the downhill one, clear across the middle, scaled by the drawn tilt. In pitch space, under the lines.
+func _draw_slope_shade() -> void:
+	var t := absf(_tilt_angle) / deg_to_rad(MAX_TILT_DEGREES)
+	if t <= 0.0:
+		return
+	var raised_x := 0.0 if _tilt_angle > 0.0 else MatchSim.PITCH_SIZE.x  # a positive tilt drops the +x end
+	var dark := Color(0.0, 0.0, 0.0, SLOPE_SHADE_DARK * t)
+	var light := Color(1.0, 1.0, 1.0, SLOPE_SHADE_LIGHT * t)
+	_shade_band(raised_x, MatchSim.CENTRE.x, dark, Color(dark, 0.0))
+	_shade_band(MatchSim.CENTRE.x, MatchSim.PITCH_SIZE.x - raised_x, Color(light, 0.0), light)
+
+
+## A full-width band of the pitch from x0 to x1 (metres), shading from `c0` to `c1`.
+func _shade_band(x0: float, x1: float, c0: Color, c1: Color) -> void:
+	var h := MatchSim.PITCH_SIZE.y
+	draw_polygon(PackedVector2Array([to_screen(Vector2(x0, 0.0)), to_screen(Vector2(x1, 0.0)), to_screen(Vector2(x1, h)),
+			to_screen(Vector2(x0, h))]), PackedColorArray([c0, c1, c1, c0]))
+
+
 func _draw_box(end: float, dir: float, size: Vector2) -> void:
 	var corner := Vector2(end, MatchSim.CENTRE.y - size.y / 2.0)
 	var box := Rect2(to_screen(corner), Vector2(dir * size.x, size.y) * PX_PER_M).abs()
