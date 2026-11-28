@@ -4,7 +4,22 @@ extends Control
 ## hands MatchView your matches to play. Built from code-created Buttons and Labels, so every screen works from the
 ## keyboard (arrows and Tab move, Enter or Space presses) as well as the mouse; each screen's main button takes focus,
 ## and focus is released when a match starts so Space reaches the match's pause.
+## Panoptes watches from the top of club select, the hub and the endings, at 1x (cropped on club select, never scaled),
+## open, or shut on a sacking or a smiting; it blinks on club select and the hub. Never during a match.
 
+## Panoptes' frames, open to shut.
+const EYE_PATHS: Array[String] = [
+	"res://assets/sprites/panoptes_eye_0.png", "res://assets/sprites/panoptes_eye_1.png",
+	"res://assets/sprites/panoptes_eye_2.png", "res://assets/sprites/panoptes_eye_3.png",
+]
+const EYE_OPEN: int = 0
+const EYE_SHUT: int = 3
+## On club select only the frame's bottom EYE_CROP_HEIGHT px (pupils and the central eye) show, the lid band cropped off.
+const EYE_CROP_HEIGHT: float = 100.0
+## A blink, every BLINK_EVERY_SECONDS of real time: these frames, BLINK_FRAME_SECONDS each.
+const BLINK_FRAMES: Array[int] = [0, 1, 2, 3, 2, 1, 0]
+const BLINK_EVERY_SECONDS: float = 8.0
+const BLINK_FRAME_SECONDS: float = 0.08
 const TITLE_SIZE: int = 14
 const TEXT_SIZE: int = 10
 const SMALL_SIZE: int = 9
@@ -32,6 +47,13 @@ var _match: MatchSim
 var _rows_before: Array[Dictionary] = []
 var _meters_before: Vector2
 var _squad_grid: GridContainer
+var _eye_frames: Array[Texture2D] = []
+## How this screen shows Panoptes: 0 not at all, 1 the full frame, 2 cropped to EYE_CROP_HEIGHT.
+var _eye_mode: int = 0
+## The frame when not blinking (EYE_OPEN or EYE_SHUT), and whether this screen blinks.
+var _eye_rest: int = EYE_OPEN
+var _eye_blinks: bool = false
+var _blink_clock: float = 0.0
 
 
 func _ready() -> void:
@@ -40,12 +62,47 @@ func _ready() -> void:
 	theme.default_font_size = TEXT_SIZE
 	_clubs = Season.load_clubs()
 	_races = Season.load_races()
+	for path in EYE_PATHS:
+		_eye_frames.append(load(path) as Texture2D)
 	view.match_finished.connect(_on_match_finished)
 	view.tick_advanced.connect(func() -> void: season.observe(view.sim))
 
 
+func _process(delta: float) -> void:
+	if visible and _eye_blinks:
+		_blink_clock += delta  # real time, so the blink doesn't follow the match speed
+		queue_redraw()
+
+
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), BACK_COLOR)
+	if _eye_mode == 0:
+		return
+	var frame := _eye_frames[_eye_frame()]
+	var at := Vector2((size.x - frame.get_width()) / 2.0, 0.0)
+	if _eye_mode == 1:
+		draw_texture(frame, at)
+	else:
+		var h := frame.get_height()
+		draw_texture_rect_region(frame, Rect2(at, Vector2(frame.get_width(), EYE_CROP_HEIGHT)),
+				Rect2(0.0, h - EYE_CROP_HEIGHT, frame.get_width(), EYE_CROP_HEIGHT))
+
+
+## The frame showing now: the resting one, or a step of the blink that ends each BLINK_EVERY_SECONDS (so a screen
+## opens with the eye open).
+func _eye_frame() -> int:
+	if not _eye_blinks:
+		return _eye_rest
+	var blink := BLINK_FRAMES.size() * BLINK_FRAME_SECONDS
+	var into := fmod(_blink_clock, BLINK_EVERY_SECONDS) - (BLINK_EVERY_SECONDS - blink)
+	return _eye_rest if into < 0.0 else BLINK_FRAMES[mini(int(into / BLINK_FRAME_SECONDS), BLINK_FRAMES.size() - 1)]
+
+
+## How tall Panoptes stands at the top of a screen in eye mode `mode`.
+func _eye_height(mode: int) -> float:
+	if mode == 0:
+		return 0.0
+	return float(_eye_frames[0].get_height()) if mode == 1 else EYE_CROP_HEIGHT
 
 
 ## A new run from `season_seed`: club select.
@@ -63,14 +120,15 @@ func show_current() -> void:
 
 
 func _show_club_select() -> void:
-	var box := _screen("club_select")
-	_label(box, "King's Cup: the league of %s" % KINGDOM, TITLE_SIZE, HIGHLIGHT)
+	var box := _screen("club_select", 2, EYE_OPEN, true)
+	box.add_theme_constant_override("separation", 2)
+	_label(box, "King's Cup: the league of %s. Choose your club." % KINGDOM, TITLE_SIZE, HIGHLIGHT)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 16)
 	box.add_child(row)
 	var clubs_col := VBoxContainer.new()
+	clubs_col.add_theme_constant_override("separation", 0)
 	row.add_child(clubs_col)
-	_label(clubs_col, "Choose your club", TEXT_SIZE, DIM)
 	var club_group := ButtonGroup.new()
 	var first: Button = null
 	for c in _clubs.size():
@@ -122,17 +180,17 @@ func _start_button() -> Button:
 	return find_child("Start", true, false) as Button
 
 
-## Club `c`'s squad on the club select screen: number and line, name, species, average attribute; the bench dimmed.
+## Club `c`'s starting XI on the club select screen: number and line, name, species, average attribute. (The bench is on
+## the in-match bar; the list is the XI so Panoptes fits above it.)
 func _show_squad(c: int) -> void:
 	for child in _squad_grid.get_children():
 		_squad_grid.remove_child(child)
 		child.queue_free()
 	var squad: Array = season.squads[c]
-	for i in squad.size():
+	for i in MatchSim.STARTERS:
 		var p: SquadGen.Player = squad[i]
-		var color := Color.WHITE if i < MatchSim.STARTERS else DIM
 		for cell in ["%d %s" % [i + 1, p.line], p.name, p.species.display_name, str(p.rating())]:
-			_label(_squad_grid, cell, SMALL_SIZE, color)
+			_label(_squad_grid, cell, SMALL_SIZE)
 
 
 func _on_start() -> void:
@@ -141,7 +199,7 @@ func _on_start() -> void:
 
 
 func _show_hub() -> void:
-	var box := _screen("hub")
+	var box := _screen("hub", 1, EYE_OPEN, true)
 	var mine := _clubs[season.player_club]
 	_label(box, "%s, matchday %d of %d" % [mine.display_name, season.matchday + 1, Season.MATCHDAYS], TITLE_SIZE, HIGHLIGHT)
 	var row := HBoxContainer.new()
@@ -204,7 +262,8 @@ func _on_match_finished() -> void:
 
 
 func _show_ending() -> void:
-	var box := _screen("ending")
+	var shut := season.ending in [Season.Ending.SACKED, Season.Ending.SMITTEN]  # the god turns away
+	var box := _screen("ending", 1, EYE_SHUT if shut else EYE_OPEN, false)
 	var rows := season.table()
 	var place := Season.position_in(rows, season.player_club)
 	var name := _clubs[season.player_club].display_name
@@ -231,17 +290,23 @@ func _show_ending() -> void:
 	_button(side, "New run", func() -> void: start(season.season_seed + 1)).grab_focus()
 
 
-## Clears the flow and shows it as screen `id`; returns the box to fill.
-func _screen(id: String) -> VBoxContainer:
+## Clears the flow and shows it as screen `id`, with Panoptes on top in `eye_mode` (0 none, 1 full, 2 cropped) resting
+## on frame `eye_rest` and blinking if `blinks`; returns the box to fill, below the eye.
+func _screen(id: String, eye_mode: int = 0, eye_rest: int = EYE_OPEN, blinks: bool = false) -> VBoxContainer:
 	for c in get_children():
 		remove_child(c)
 		c.queue_free()
 	screen = id
+	_eye_mode = eye_mode
+	_eye_rest = eye_rest
+	_eye_blinks = blinks
 	show()
+	queue_redraw()
 	var margin := MarginContainer.new()
 	margin.size = size
 	for side in ["left", "right", "top", "bottom"]:
 		margin.add_theme_constant_override("margin_" + side, MARGIN)
+	margin.add_theme_constant_override("margin_top", MARGIN + roundi(_eye_height(eye_mode)))
 	add_child(margin)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)

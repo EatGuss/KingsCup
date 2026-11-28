@@ -1,7 +1,7 @@
 class_name PlayerPanel
 extends Control
 ## The bar along the bottom: a card per formation slot of your side, view.player_team (number, role, favour bar, name,
-## Grace, Wretch, sent off, queued substitution). Clicking a card opens the bench as a row of cards just above the bar;
+## Grace, Wretch marker and part, yellow card, sent off, queued substitution). Clicking a card opens the bench as a row of cards just above the bar;
 ## clicking a bench player queues the swap; Esc or the card being replaced closes it; clicking a queued card cancels
 ## it. Reads the sim; its only writes go through queue_substitution() and cancel_substitution() (shouts are ShoutBar's).
 ## MatchView creates it under the HUD layer, 96 px tall: the bar is the bottom half, the bench row the top half. Clicks
@@ -39,10 +39,14 @@ var balance: BalanceData
 var _choosing: int = -1
 ## The sim the panel last drew; a new match closes the bench.
 var _sim_seen: MatchSim
+var _wretch_marker: Texture2D
+var _yellow_card: Texture2D
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_PASS  # clicks it doesn't accept (above the closed bar) go on through
+	_wretch_marker = load("res://assets/sprites/wretch_marker.png") as Texture2D
+	_yellow_card = load("res://assets/sprites/card_yellow.png") as Texture2D
 
 
 func _process(_delta: float) -> void:
@@ -164,13 +168,21 @@ func _draw_card(r: Rect2, p: PlayerState, off: bool, note: String) -> void:
 	if note != "":
 		draw_string(font, Vector2(right - 30.0, baseline), note, HORIZONTAL_ALIGNMENT_RIGHT, 30.0, SMALL_FONT_SIZE,
 				text if off else GRACE_COLOR)
-	elif p.is_wretch:
-		draw_string(font, Vector2(right - 20.0, baseline), "W" + WRETCH_LETTERS[p.wretch_part], HORIZONTAL_ALIGNMENT_RIGHT,
-				20.0, FONT_SIZE, WRETCH_COLOR)
-	elif p.is_graced:  # the Eye watching him
-		var eye := Vector2(right - 4.0, r.position.y + 6.0)
-		draw_arc(eye, 3.5, 0.0, TAU, 12, GRACE_COLOR)
-		draw_circle(eye, 1.5, GRACE_COLOR)
+	else:
+		var left := right  # markers go right to left: Wretch (marker and part letter) or Grace, then a yellow card
+		if p.is_wretch:
+			var letter := WRETCH_LETTERS[p.wretch_part]
+			left -= font.get_string_size(letter, HORIZONTAL_ALIGNMENT_LEFT, -1, SMALL_FONT_SIZE).x
+			draw_string(font, Vector2(left, baseline), letter, HORIZONTAL_ALIGNMENT_LEFT, -1, SMALL_FONT_SIZE, WRETCH_COLOR)
+			left -= _wretch_marker.get_width() + 1.0
+			draw_texture(_wretch_marker, Vector2(left, r.position.y + 1.0))
+		elif p.is_graced:  # the Eye watching him
+			var eye := Vector2(right - 4.0, r.position.y + 6.0)
+			draw_arc(eye, 3.5, 0.0, TAU, 12, GRACE_COLOR)
+			draw_circle(eye, 1.5, GRACE_COLOR)
+			left -= 9.0
+		if p.yellow_cards > 0:  # booked
+			draw_texture(_yellow_card, Vector2(left - _yellow_card.get_width() - 2.0, r.position.y + 2.0))
 	var bar := Rect2(r.position.x + PAD, r.position.y + 16.0, BAR_WIDTH, BAR_HEIGHT)
 	draw_rect(bar, BAR_BACK_COLOR)
 	var fill := bar

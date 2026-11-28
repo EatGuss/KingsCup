@@ -45,6 +45,17 @@ const RESTART_LABELS: Array[String] = ["", "Kick-off", "Throw-in", "Goal kick", 
 const GOAL_FONT_SIZE: int = 48
 const LABEL_FONT_SIZE: int = 10
 const BANNER_COLOR: Color = Color(1.0, 0.9, 0.3)
+## A Wretch's circle, in place of his kit colour.
+const WRETCH_COLOR: Color = Color("6b3fa0")
+## Banners for a red card or a Wretch, after GOAL!: their icon at BANNER_ICON_SCALE (integer only), then the text.
+const BANNER_SECONDS: float = 2.0
+const BANNER_FONT_SIZE: int = 20
+const BANNER_ICON_SCALE: float = 3.0
+## Shout feedback: an up-arrow over each player a shout named, for this many ticks.
+const SHOUT_ARROW_TICKS: int = 4
+const SHOUT_ARROW_COLOR: Color = Color(1.0, 0.85, 0.3)
+## Only your side's Graced players get a beam, if five at once ever swamp the pitch.
+const BEAMS_PLAYER_TEAM_ONLY: bool = false
 ## Pitch rotation at full tilt (one team holding every pupil), with the downhill end lower on screen.
 const MAX_TILT_DEGREES: float = 10.0
 ## Time constant, in real seconds, of the drawn tilt chasing the sim's; it hides the 4 Hz tick steps.
@@ -86,9 +97,17 @@ var _goal_until_tick: int = -1
 ## The pitch rotation drawn this frame, in radians; eases toward target_tilt_angle().
 var _tilt_angle: float = 0.0
 var _managers: Array[ManagerData] = []
-## The two sides' names for the HUD, home first.
+## The two sides' names for the HUD and banners, home first.
 var _team_names: PackedStringArray = PackedStringArray(["Home", "Away"])
 var _finish_reported: bool = false
+var _beam_texture: Texture2D
+var _red_card_texture: Texture2D
+var _wretch_icon_texture: Texture2D
+## RED and WRETCHED banners waiting to show, {"text", "icon"}, front first; the front one has _banner_left real seconds.
+var _banners: Array[Dictionary] = []
+var _banner_left: float = 0.0
+## Player id -> the last tick his shout arrow shows.
+var _arrows: Dictionary = {}
 
 @onready var _hud: Label = $HUD/Label
 
@@ -97,6 +116,9 @@ func _ready() -> void:
 	_balance = load("res://data/balance.tres") as BalanceData
 	for path in MANAGER_PATHS:
 		_managers.append(load(path) as ManagerData)
+	_beam_texture = load("res://assets/sprites/grace_beam.png") as Texture2D
+	_red_card_texture = load("res://assets/sprites/card_red.png") as Texture2D
+	_wretch_icon_texture = load("res://assets/sprites/wretch_icon.png") as Texture2D
 	_origin = (PITCH_AREA - MatchSim.PITCH_SIZE * PX_PER_M) / 2.0
 	shout_bar = ShoutBar.new()
 	shout_bar.view = self
@@ -183,6 +205,11 @@ func _process(delta: float) -> void:
 			sim.score[0], sim.score[1], minute, sim.pupils_on(0), sim.pupils_on(1), match_seed, state]
 	_tilt_angle = lerpf(target_tilt_angle(), _tilt_angle, exp(-delta / TILT_SMOOTH_SECONDS))  # real time, any speed
 	transform = pitch_transform(_tilt_angle)
+	if not _banners.is_empty() and sim.tick > _goal_until_tick:  # real time, any speed or paused; GOAL! goes first
+		_banner_left -= delta
+		if _banner_left <= 0.0:
+			_banners.pop_front()
+			_banner_left = BANNER_SECONDS
 	queue_redraw()
 	if season_mode and sim.is_finished() and not _finish_reported:
 		_finish_reported = true
@@ -234,6 +261,8 @@ func _begin(match: MatchSim) -> void:
 	_acc = 0.0
 	_goal_until_tick = -1
 	_finish_reported = false
+	_banners.clear()
+	_arrows.clear()
 	_snapshot()
 	_prev = _curr
 	_prev_ball = _curr_ball
@@ -254,8 +283,23 @@ func _advance() -> void:
 			_prev_ball = _curr_ball
 		elif e.kind == MatchEvent.Kind.GOAL:
 			_goal_until_tick = e.tick + SimTime.seconds_to_ticks(_balance.goal_pause_seconds)
+		elif e.kind == MatchEvent.Kind.CARD and e.data["color"] == "red":
+			_banner("RED", e.player_id, _red_card_texture)
+		elif e.kind == MatchEvent.Kind.WRETCHED:
+			_banner("WRETCHED", e.player_id, _wretch_icon_texture)
+		elif e.kind == MatchEvent.Kind.SHOUT_FIRED:
+			for id: int in e.data["targets"]:
+				_arrows[id] = e.tick + SHOUT_ARROW_TICKS
 		if e.kind == MatchEvent.Kind.HALFTIME:
 			_paused = true  # a still pitch for halftime changes; Space resumes
+
+
+## Queues a banner: `icon`, then "<what>  <club> #<shirt>" for player `id`.
+func _banner(what: String, id: int, icon: Texture2D) -> void:
+	var p := sim.players[id]
+	if _banners.is_empty():
+		_banner_left = BANNER_SECONDS
+	_banners.append({"text": "%s  %s #%d" % [what, _team_names[p.team], id % MatchSim.SQUAD_SIZE + 1], "icon": icon})
 
 
 func _snapshot() -> void:
@@ -281,13 +325,24 @@ func _draw() -> void:
 		_draw_box(end, inward, SIX_YARD_SIZE)
 		_draw_box(end, -inward, GOAL_SIZE)  # the goal sits behind the line
 
+	# Grace beams first, behind every circle; in pitch space, so they lean with the tilt. The pool at the texture's foot
+	# sits on the player.
+	var beam := _beam_texture.get_size()
+	for p in sim.players:
+		if p.on_pitch and p.is_graced and (p.team == player_team or not BEAMS_PLAYER_TEAM_ONLY):
+			draw_texture(_beam_texture, player_screen(p.id) - Vector2(beam.x / 2.0, beam.y - 2.0))
 	for p in sim.players:
 		if not p.on_pitch:
 			continue
 		var at := player_screen(p.id)
-		draw_circle(at, PLAYER_RADIUS, KEEPER_COLORS[p.team] if p.is_keeper else TEAM_COLORS[p.team])
+		var kit := KEEPER_COLORS[p.team] if p.is_keeper else TEAM_COLORS[p.team]
+		draw_circle(at, PLAYER_RADIUS, WRETCH_COLOR if p.is_wretch else kit)
 		if p.id == sim.ball.holder_id:
 			draw_arc(at, PLAYER_RADIUS + 1.0, 0.0, TAU, 16, Color.WHITE)
+		if sim.tick <= _arrows.get(p.id, -1):  # a shout just named him
+			var base := at.y - PLAYER_RADIUS - 3.0
+			draw_colored_polygon(PackedVector2Array([Vector2(at.x, base - 5.0), Vector2(at.x + 3.0, base),
+					Vector2(at.x - 3.0, base)]), SHOUT_ARROW_COLOR)
 	draw_circle(ball_screen(), BALL_RADIUS, Color.WHITE)  # after the goals, so a ball in the net shows inside it
 
 	draw_set_transform_matrix(transform.affine_inverse())  # undo the tilt: the text stays level
@@ -296,12 +351,29 @@ func _draw() -> void:
 	if sim.tick <= _goal_until_tick:
 		draw_string(font, to_screen(Vector2(0.0, MatchSim.CENTRE.y)), "GOAL!", HORIZONTAL_ALIGNMENT_CENTER, width,
 				GOAL_FONT_SIZE, BANNER_COLOR)
+	elif not _banners.is_empty():
+		_draw_banner(font, _banners[0])
 	elif sim.dead_ball:
 		draw_string(font, to_screen(Vector2(0.0, pitch.y - 2.0)), RESTART_LABELS[sim.restart_kind],
 				HORIZONTAL_ALIGNMENT_CENTER, width, LABEL_FONT_SIZE)
 
 
-## A box centred on the goal at goal-line x `end`, `size.x` deep in direction `dir` and `size.y` wide.
+## A RED or WRETCHED banner across the middle of the pitch area, in screen space: its icon at BANNER_ICON_SCALE, then
+## the text.
+func _draw_banner(font: Font, banner: Dictionary) -> void:
+	var icon: Texture2D = banner["icon"]
+	var icon_size := icon.get_size() * BANNER_ICON_SCALE
+	var text: String = banner["text"]
+	var text_width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, BANNER_FONT_SIZE).x
+	var gap := 8.0
+	var centre := PITCH_AREA / 2.0
+	var left := centre.x - (icon_size.x + gap + text_width) / 2.0
+	draw_texture_rect(icon, Rect2(Vector2(left, centre.y - icon_size.y / 2.0), icon_size), false)
+	var baseline := centre.y + (font.get_ascent(BANNER_FONT_SIZE) - font.get_descent(BANNER_FONT_SIZE)) / 2.0
+	draw_string(font, Vector2(left + icon_size.x + gap, baseline), text, HORIZONTAL_ALIGNMENT_LEFT, -1, BANNER_FONT_SIZE,
+			BANNER_COLOR)
+
+
 ## Shading that makes the tilt read as a slope rather than a crooked camera: dark toward the raised end, light toward
 ## the downhill one, clear across the middle, scaled by the drawn tilt. In pitch space, under the lines.
 func _draw_slope_shade() -> void:
@@ -322,6 +394,7 @@ func _shade_band(x0: float, x1: float, c0: Color, c1: Color) -> void:
 			to_screen(Vector2(x0, h))]), PackedColorArray([c0, c1, c1, c0]))
 
 
+## A box centred on the goal at goal-line x `end`, `size.x` deep in direction `dir` and `size.y` wide.
 func _draw_box(end: float, dir: float, size: Vector2) -> void:
 	var corner := Vector2(end, MatchSim.CENTRE.y - size.y / 2.0)
 	var box := Rect2(to_screen(corner), Vector2(dir * size.x, size.y) * PX_PER_M).abs()
