@@ -9,8 +9,9 @@ display_name = "Blood and Mud"
 short_name = "BLOOD"
 hype_cost = 4
 attr_deltas = Dictionary[int, int]({
+0: 8,
 1: 8,
-6: 8,
+5: 8,
 7: -5
 })
 duration_seconds = 8.0

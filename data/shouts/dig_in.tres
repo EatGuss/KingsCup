@@ -9,7 +9,8 @@ display_name = "Dig In"
 short_name = "DIG"
 hype_cost = 2
 attr_deltas = Dictionary[int, int]({
+0: 5,
 1: 5,
-6: 5
+5: 5
 })
 cooldown_seconds = 55.0

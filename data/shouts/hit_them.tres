@@ -9,5 +9,6 @@ display_name = "Hit Them"
 short_name = "HIT"
 target = 0
 attr_deltas = Dictionary[int, int]({
-1: 6
+1: 6,
+5: 6
 })
