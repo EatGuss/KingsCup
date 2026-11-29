@@ -132,7 +132,7 @@ extends Resource
 ## A generated player's quality: squad_quality_base + (club tier - squad_tier_neutral) * squad_quality_step. 4.5 is the
 ## mean tier, so the league stays centred on the base.
 @export var squad_quality_base: float = 50.0
-@export var squad_quality_step: float = 2.0
+@export var squad_quality_step: float = 4.0
 @export var squad_tier_neutral: float = 4.5
 ## Each attribute is quality x its species weight, plus or minus up to this.
 @export var squad_attr_spread: int = 6
