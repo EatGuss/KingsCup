@@ -1,0 +1,52 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+matches: 200  seed: 42
+avg goals: 2.09  (home 1.06, away 1.02)
+possession: home 50.1%  away 49.9%
+shots per match: 14.5
+shot accuracy: on target 50.7%, goals per shot 14.4%
+avg shot distance: 17.2 m
+ball dead: 15.8% of ticks | per 100 live ticks: goals 0.251, shots 1.743
+restarts per match: kick-off 3.96, throw-in 2.28, goal kick 7.16, corner 0.03, free kick 3.83
+throw-ins, corners and kick-offs held at go-live for want of a legal option: 89
+match length: avg 987.7 ticks (regulation 960) | stoppage avg 3.23 s / 3.69 s, capped 52.0% / 62.5% (1st / 2nd half)
+hype earned per match: home 17.4 / 17.9, away 17.8 / 18.0 (1st / 2nd half) | spent: home 22.0, away 22.3
+at least one shout active: 74.8% of ticks
+mirror matches by race, shouts fired per side per match:
+  orc (67 matches): goals 2.09, shots 14.6 | per side: hit_them 5.93 no_mercy 3.54 blood_and_mud 1.99
+  elf (67 matches): goals 2.13, shots 14.1 | per side: precision 3.54 flowing_shape 2.66 perfect_form 1.99
+  dwarf (66 matches): goals 2.05, shots 14.8 | per side: brace 5.45 dig_in 3.48 unyielding 1.99
+kick-offs: first pass to the support player 19.8% | taker's go-live choice: pass 100.0%, dribble 0.0%, shoot 0.0%, hold 0.0%
+pass completion: 81.1%  (105.9 passes per match, 54.1 through balls)
+intercepted on release tick: 4.7%
+forward-to-forward passes: 42.8%
+longest pass chain: 12 (completed passes by one team in one possession)
+tackles per match: home 9.9 attempted, 2.0 won | away 9.6 attempted, 1.8 won
+fouls per match: 3.83  yellows 1.12  reds 0.07
+wretches per match: 0.22  redemptions 0.11 (51% of Wretches)
+wretches by part per match: head 0.04, torso 0.06, arms 0.05, legs 0.07
+pupils: 4.26 locked per tick | graced player-ticks per match: home 2136 (50.7%), away 2076
+tilt: average |tilt| 1.08 | one team holds all 5 pupils 0.1% of ticks
+goals by the team with more pupils: 51.4%  (at an even split 15.6%)
+favour at full time (on-pitch): home avg 51.7, min 38.6 (lowest 13.0) | away avg 51.9, min 37.4 (lowest 15.0)
+eye standing (avg on-pitch team favour over the match): home 50.8  away 50.8
+favour per match by source (gained / lost / skipped for Wretches):
+                                    home                      away
+  short_pass     +29.4 /    0.0 /    0.0    +30.9 /    0.0 /    0.0
+  quick_pass     +34.6 /    0.0 /    0.0    +36.4 /    0.0 /    0.0
+  final_third    +22.2 /    0.0 /    0.0    +24.0 /    0.0 /    0.0
+  assist          +3.9 /    0.0 /    0.0     +3.9 /    0.0 /    0.0
+  goal            +6.3 /    0.0 /    0.0     +6.1 /    0.0 /    0.0
+  goal_move       +0.6 /    0.0 /    0.0     +0.5 /    0.0 /    0.0
+  long_ball       +0.0 /  -19.0 /    0.0     +0.0 /  -20.9 /    0.0
+  lost_ball       +0.0 /  -41.0 /   -0.1     +0.0 /  -43.2 /   -0.1
+  foul            +0.0 /  -19.1 /    0.0     +0.0 /  -19.1 /    0.0
+  yellow          +0.0 /   -8.7 /    0.0     +0.0 /   -8.0 /    0.0
+  clean_tackle    +3.9 /    0.0 /    0.0     +3.5 /    0.0 /    0.0
+  interception    +8.8 /    0.0 /    0.0     +8.5 /    0.0 /    0.0
+  drift          +19.4 /  -23.4 /    0.0    +19.7 /  -23.5 /    0.0
+  total         +129.1 / -111.3 /   -0.1   +133.4 / -114.7 /   -0.1
+determinism: OK
+bench / on-pitch / tackle / role / target / flight / first-touch / favour / sent-off / pupil / tilt checks: OK
+dead-ball / restart-taker / set-piece / shot-outcome / ball-in-play checks: OK
+hype range / halftime reset / shout legality / buff bound / shout end checks: OK
