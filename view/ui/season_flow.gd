@@ -30,7 +30,7 @@ const DIM: Color = Color("9aa0a8")
 const KINGDOM: String = "Miravalle"
 const GOD: String = "Panoptes, the King in the Sky"
 const TABLE_HEADERS: Array[String] = ["#", "Club", "P", "W", "D", "L", "GF", "GA", "GD", "Pts"]
-const KEYS_HINT: String = "Space pause   1/2/3 speed   Q/W/E shouts   click a card to substitute   F1 debug"
+const KEYS_HINT: String = "Space pause   1/2/3 speed   Q/W/E shouts   click a card to substitute   F1 debug   M mute"
 
 var view: MatchView
 var balance: BalanceData

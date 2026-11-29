@@ -43,6 +43,7 @@ func _process(_delta: float) -> bool:
 			_key(KEY_ENTER)  # Start
 			_check(flow.screen == "hub" and flow.season.player_club == 2,
 					"keyboard club select ended on '%s' with club %d" % [flow.screen, flow.season.player_club])
+			_check(not _view.audio.crowd.playing, "the crowd loop is on in the menus")
 			_key(KEY_ENTER)  # Play
 			_check(flow.screen == "" and not flow.visible and _view.sim != null, "Play didn't start a match")
 			_key(KEY_3)  # 4x
@@ -50,10 +51,12 @@ func _process(_delta: float) -> bool:
 		"match":
 			if _view.is_paused():  # the view's halftime pause; Space must reach it, not a hidden button
 				_halftime_tick = _view.sim.tick
+				_check(_view.audio.crowd.playing, "the crowd loop is off during the match")
 				_key(KEY_SPACE)
 			if flow.screen == "post_match":
 				var season := flow.season
 				_check(_halftime_tick >= 0 and _view.sim.tick > _halftime_tick, "the halftime pause wasn't resumed")
+				_check(not _view.audio.crowd.playing, "the crowd loop is still on at the post-match screen")
 				_check(season.observed_ticks == _view.sim.tick,
 						"the season observed %d ticks of a %d-tick match" % [season.observed_ticks, _view.sim.tick])
 				_key(KEY_ENTER)  # Continue

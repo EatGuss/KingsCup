@@ -50,6 +50,7 @@ func _process(_delta: float) -> bool:
 		if _view.is_paused():  # only the view's own halftime pause happens during the match
 			_halftime_pauses += 1
 			_check(_view.sim.attack_dir(0) < 0.0, "view paused at tick %d, not at halftime" % _view.sim.tick)
+			_check(_view.audio.crowd.playing, "the crowd loop is off at halftime")
 			_check_halftime_sub()
 			_press(KEY_SPACE)
 		if not _shout_clicked and _view.sim.can_fire_shout(0, 0):
@@ -62,6 +63,7 @@ func _process(_delta: float) -> bool:
 		_check(_view.sim.subs_made(0) == 1 and _view.sim.windows_used(0) == 0,
 				"the halftime substitution made %d subs in %d windows, expected 1 in the free window" % [
 				_view.sim.subs_made(0), _view.sim.windows_used(0)])
+		_check_match_audio()
 		var old_seed := _view.match_seed
 		_press(KEY_SPACE)
 		_press(KEY_R)
@@ -79,9 +81,44 @@ func _process(_delta: float) -> bool:
 	_check(_view.beam_frame(1) == (_view.beam_frame(0) + 1) % MatchView.BEAM_FRAMES, "beams aren't offset by id")
 	_press(KEY_F1)
 	_check(not _overlay.visible, "F1 did not hide the overlay")
+	_check_gap_and_mute()
+	# --fixed-fps outruns the audio clock, so sounds are still playing here: stop them (by freeing the view) and give the
+	# audio thread real time to drop their playbacks, or they're reported as leaked at exit.
+	_view.free()
+	OS.delay_msec(100)
 	print("view smoke: FAIL" if _failed else "view smoke: OK")
 	quit(1 if _failed else 0)
 	return true
+
+
+## At full time: the long whistle went at kick-off, halftime and full time, the roar once per goal, the everyday sounds
+## at all; the crowd has stopped.
+func _check_match_audio() -> void:
+	var played := _view.audio.played
+	var goals: int = _view.sim.score[0] + _view.sim.score[1]
+	_check(played.get("whistle_long", 0) == 3, "the long whistle played %d times, expected 3" % played.get("whistle_long", 0))
+	_check(played.get("goal", 0) == goals, "the goal roar played %d times for %d goals" % [played.get("goal", 0), goals])
+	_check(played.get("kick", 0) > 0 and played.get("tackle", 0) > 0, "no kick or no tackle sound in a whole match: %s" % played)
+	_check(not _view.audio.crowd.playing, "the crowd loop is still on after full time")
+
+
+## Two kicks handed over in one frame play once (the retrigger gap); M mutes the master bus and says so on the HUD, and
+## M again unmutes it.
+func _check_gap_and_mute() -> void:
+	var audio := _view.audio
+	var kicks: int = audio.played.get("kick", 0)
+	var two: Array[MatchEvent] = [MatchEvent.new(MatchEvent.Kind.PASS, 0), MatchEvent.new(MatchEvent.Kind.SHOT, 0)]
+	audio.play_events(two)
+	_check(audio.played.get("kick", 0) == kicks + 1, "two kicks in one frame played %d times, expected once" % [
+			audio.played.get("kick", 0) - kicks])
+	_press(KEY_M)
+	_view._process(0.0)
+	_check(AudioServer.is_bus_mute(MatchAudio.MASTER_BUS) and (_view.get_node("HUD/Label") as Label).text.ends_with("muted"),
+			"M didn't mute, or the HUD doesn't say so")
+	_press(KEY_M)
+	_view._process(0.0)
+	_check(not AudioServer.is_bus_mute(MatchAudio.MASTER_BUS) and not (_view.get_node("HUD/Label") as Label).text.ends_with("muted"),
+			"a second M didn't unmute")
 
 
 ## A real click on the shout strip's first button fires it: proves the click reaches it in its own coordinates.

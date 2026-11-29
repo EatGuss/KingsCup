@@ -6,7 +6,7 @@ extends Node2D
 ## season_mode off (set before it enters the tree) it plays a standalone match, as the view smoke test does.
 ## Keys (Input Map): Space pause, N step one tick while paused, 1/2/3 = 1x/2x/4x, R restart with seed + 1 (standalone
 ## only), Q/W/E fire your shouts in slots 1-3. ShoutAI manages the other side. The view pauses itself at halftime.
-## The DebugOverlay child toggles itself with F1.
+## The DebugOverlay child toggles itself with F1; the MatchAudio child plays each tick's events and mutes on M.
 ## The pitch fills PITCH_AREA at the top; the PlayerPanel bar runs along the bottom, and the ShoutBar strip and HUD line
 ## overlay the pitch area's top corners (all created here, on the HUD layer).
 ## The whole node (pitch, players, ball, overlay) tilts with the sim; the HUD and the GOAL!/restart text stay level.
@@ -83,6 +83,8 @@ var player_names: PackedStringArray = PackedStringArray()
 ## Your player panel (the bottom bar) and shout strip (the pitch's top-left), created in _ready() on the HUD layer.
 var panel: PlayerPanel
 var shout_bar: ShoutBar
+## The match's sound, created in _ready().
+var audio: MatchAudio
 ## The season screens (season mode only), created in _ready() on a layer above the HUD.
 var flow: SeasonFlow
 
@@ -148,6 +150,8 @@ func _ready() -> void:
 	panel.position = Vector2(0.0, PITCH_AREA.y - PlayerPanel.BAR_TOP)  # its bench row opens above the bar
 	panel.size = Vector2(PITCH_AREA.x, PlayerPanel.BAR_TOP + BAR_HEIGHT)
 	$HUD.add_child(panel)
+	audio = MatchAudio.new()
+	add_child(audio)
 	if not season_mode:
 		_start(DEFAULT_SEED)
 		return
@@ -209,6 +213,8 @@ func _process(delta: float) -> void:
 	_alpha = 1.0 if _paused or sim.is_finished() else _acc / TICK_LENGTH
 	var minute := int(sim.tick * SimTime.MATCH_SECONDS_PER_TICK / 60.0)
 	var state := "FT" if sim.is_finished() else ("paused" if _paused else "%dx" % _speed)
+	if AudioServer.is_bus_mute(MatchAudio.MASTER_BUS):
+		state += "   muted"
 	if season_mode:
 		_hud.text = "%s %d - %d %s   %d'   pupils %d : %d   %s" % [_team_names[0], sim.score[0], sim.score[1],
 			_team_names[1], minute, sim.pupils_on(0), sim.pupils_on(1), state]
@@ -293,6 +299,7 @@ func _advance() -> void:
 	_prev = _curr
 	_prev_ball = _curr_ball
 	_snapshot()
+	audio.play_events(events)
 	for e in events:
 		# shortcut: stand-in event feed in the output panel; the bottom panel's feed will replace it.
 		print("t%d %s #%d %s" % [e.tick, MatchEvent.Kind.keys()[e.kind], e.player_id, e.data])
