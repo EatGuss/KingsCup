@@ -66,7 +66,7 @@ const MAX_TILT_DEGREES: float = 10.0
 ## Time constant, in real seconds, of the drawn tilt chasing the sim's; it hides the 4 Hz tick steps.
 const TILT_SMOOTH_SECONDS: float = 0.15
 
-## Emitted once when the match handed to play_match() reaches full time.
+## Emitted once when the match handed to play_match() reaches full time, a frame after the whistle.
 signal match_finished
 ## Emitted after every tick the view plays, so the season can observe the match.
 signal tick_advanced
@@ -232,6 +232,9 @@ func _process(delta: float) -> void:
 	queue_redraw()
 	if season_mode and sim.is_finished() and not _finish_reported:
 		_finish_reported = true
+		# One frame first, so "Full time" is drawn and the web build's whistle reaches the audio graph (only once the main
+		# thread yields) before the season blocks for a second or two resolving the other fixtures.
+		await get_tree().process_frame
 		match_finished.emit()
 
 
@@ -373,7 +376,10 @@ func _draw() -> void:
 	draw_set_transform_matrix(transform.affine_inverse())  # undo the tilt: the text stays level
 	var font := ThemeDB.fallback_font
 	var width := pitch.x * PX_PER_M
-	if sim.tick <= _goal_until_tick:
+	if sim.is_finished():
+		draw_string(font, to_screen(Vector2(0.0, MatchSim.CENTRE.y)), "Full time", HORIZONTAL_ALIGNMENT_CENTER, width,
+				GOAL_FONT_SIZE, BANNER_COLOR)
+	elif sim.tick <= _goal_until_tick:
 		draw_string(font, to_screen(Vector2(0.0, MatchSim.CENTRE.y)), "GOAL!", HORIZONTAL_ALIGNMENT_CENTER, width,
 				GOAL_FONT_SIZE, BANNER_COLOR)
 	elif not _banners.is_empty():
