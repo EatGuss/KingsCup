@@ -192,12 +192,12 @@ func eye_delta(team: int) -> float:
 	return (share - 0.5) * _balance.eye_pupil_mult + _balance.eye_drift
 
 
-## The run's end for these meter values, if they end it: both at or below smite_threshold is SMITTEN (it outranks
-## sacking), either at or below sack_threshold is SACKED, else NONE.
+## The run's end for these meter values, if they end it: both at or below smite_threshold, or the Eye alone at or below
+## sack_threshold, is SMITTEN (a god doesn't sack you); the Citizens at or below sack_threshold is SACKED; else NONE.
 static func ending_for(p_citizens: float, p_eye: float, balance: BalanceData) -> Ending:
-	if p_citizens <= balance.smite_threshold and p_eye <= balance.smite_threshold:
+	if (p_citizens <= balance.smite_threshold and p_eye <= balance.smite_threshold) or p_eye <= balance.sack_threshold:
 		return Ending.SMITTEN
-	if p_citizens <= balance.sack_threshold or p_eye <= balance.sack_threshold:
+	if p_citizens <= balance.sack_threshold:
 		return Ending.SACKED
 	return Ending.NONE
 

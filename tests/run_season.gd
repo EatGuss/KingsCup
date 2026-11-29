@@ -5,7 +5,7 @@ extends SceneTree
 
 const ENDING_CASES: Array = [  # [citizens, eye, expected Season.Ending]
 	[15.0, 50.0, Season.Ending.SACKED],
-	[50.0, 15.0, Season.Ending.SACKED],
+	[50.0, 15.0, Season.Ending.SMITTEN],
 	[25.0, 25.0, Season.Ending.SMITTEN],
 	[15.0, 15.0, Season.Ending.SMITTEN],
 	[26.0, 25.0, Season.Ending.NONE],
@@ -57,19 +57,17 @@ func _init() -> void:
 	_print_spread("eye change per match", stats["eye"])
 	print("final meters (avg): citizens %.1f, eye %.1f" % [_mean(stats["cit_final"]), _mean(stats["eye_final"])])
 	var by_ending := PackedStringArray()
-	var eye_sacks := 0
 	for e in [Season.Ending.CHAMPION, Season.Ending.MID_TABLE, Season.Ending.SACKED, Season.Ending.SMITTEN]:
 		var eyes := PackedStringArray()
 		var sorted: Array = []
 		for i in stats["eye_final"].size():
 			if stats["ending_final"][i] == e:
 				sorted.append(stats["eye_final"][i])
-				eye_sacks += int(e == Season.Ending.SACKED and stats["eye_final"][i] <= balance.sack_threshold)
 		sorted.sort()
 		for v: float in sorted:
 			eyes.append("%.1f" % v)
 		by_ending.append("%s %s" % [Season.Ending.keys()[e].to_lower(), " ".join(eyes) if eyes.size() > 0 else "-"])
-	print("final eye by ending: %s (sacked by the eye: %d)" % [" | ".join(by_ending), eye_sacks])
+	print("final eye by ending: %s" % " | ".join(by_ending))
 	var m := float(maxi(stats["matches"], 1))
 	print("goals per match %.2f | home wins %.1f%%, draws %.1f%% | higher tier wins %.1f%% of decided matches" % [
 		stats["goals"] / m, 100.0 * stats["home_wins"] / m, 100.0 * stats["draws"] / m,

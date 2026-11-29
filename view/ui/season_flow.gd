@@ -274,8 +274,7 @@ func _show_ending() -> void:
 		Season.Ending.MID_TABLE:
 			title = "Season over: %s finish %s of %d." % [name, _ordinal(place), _clubs.size()]
 		Season.Ending.SACKED:
-			var who := "The Citizens have" if season.citizens <= balance.sack_threshold else "The Eye has"
-			title = "Sacked after matchday %d. %s had enough of you." % [season.matchday, who]
+			title = "Sacked after matchday %d. The Citizens have had enough of you." % season.matchday
 		Season.Ending.SMITTEN:
 			title = "Smitten by %s after matchday %d." % [GOD, season.matchday]
 	_label(box, title, TITLE_SIZE, HIGHLIGHT)

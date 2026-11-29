@@ -124,7 +124,8 @@ extends Resource
 ## Added to the Eye after each of your matches, on top of the pupil term. Panoptes is hard to please: an even share of
 ## the pupils still sinks the Eye, so doing nothing isn't safe.
 @export var eye_drift: float = -1.5
-## Either meter at or below sack_threshold: sacked. Both at or below smite_threshold: Panoptes smites you.
+## The Citizens at or below sack_threshold: sacked. The Eye at or below it, or both at or below smite_threshold: Panoptes
+## smites you.
 @export var sack_threshold: float = 15.0
 @export var smite_threshold: float = 25.0
 
