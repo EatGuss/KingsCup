@@ -35,7 +35,8 @@ func _init() -> void:
 			_fail("ending_for(%.0f, %.0f) is %s, expected %s" % [c[0], c[1], Season.Ending.keys()[got], Season.Ending.keys()[c[2]]])
 
 	var endings: Array[int] = [0, 0, 0, 0, 0]  # by Season.Ending
-	var stats := {"cit": [], "eye": [], "cit_final": [], "eye_final": [], "goals": 0, "matches": 0, "home_wins": 0,
+	var stats := {"cit": [], "eye": [], "cit_final": [], "eye_final": [], "ending_final": [], "goals": 0, "matches": 0,
+		"home_wins": 0,
 		"draws": 0, "tier_decided": 0, "higher_tier_wins": 0, "player_matches": 0}
 	for s in seasons:
 		var r := _run(seed_base + s, s % clubs.size(), races[s % races.size()], balance, clubs, stats)
@@ -55,6 +56,20 @@ func _init() -> void:
 	_print_spread("citizens change per match", stats["cit"])
 	_print_spread("eye change per match", stats["eye"])
 	print("final meters (avg): citizens %.1f, eye %.1f" % [_mean(stats["cit_final"]), _mean(stats["eye_final"])])
+	var by_ending := PackedStringArray()
+	var eye_sacks := 0
+	for e in [Season.Ending.CHAMPION, Season.Ending.MID_TABLE, Season.Ending.SACKED, Season.Ending.SMITTEN]:
+		var eyes := PackedStringArray()
+		var sorted: Array = []
+		for i in stats["eye_final"].size():
+			if stats["ending_final"][i] == e:
+				sorted.append(stats["eye_final"][i])
+				eye_sacks += int(e == Season.Ending.SACKED and stats["eye_final"][i] <= balance.sack_threshold)
+		sorted.sort()
+		for v: float in sorted:
+			eyes.append("%.1f" % v)
+		by_ending.append("%s %s" % [Season.Ending.keys()[e].to_lower(), " ".join(eyes) if eyes.size() > 0 else "-"])
+	print("final eye by ending: %s (sacked by the eye: %d)" % [" | ".join(by_ending), eye_sacks])
 	var m := float(maxi(stats["matches"], 1))
 	print("goals per match %.2f | home wins %.1f%%, draws %.1f%% | higher tier wins %.1f%% of decided matches" % [
 		stats["goals"] / m, 100.0 * stats["home_wins"] / m, 100.0 * stats["draws"] / m,
@@ -125,6 +140,7 @@ func _run(season_seed: int, club: int, race: ManagerData, balance: BalanceData, 
 	if not stats.is_empty():
 		stats["cit_final"].append(season.citizens)
 		stats["eye_final"].append(season.eye)
+		stats["ending_final"].append(season.ending)
 	trace.append(season.ending)
 	return {"ending": season.ending, "hash": trace.hash()}
 

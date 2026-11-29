@@ -183,12 +183,13 @@ func citizens_delta(sim: MatchSim, team: int) -> float:
 
 
 ## How your match (you were side `team`) moves the Eye: your side's share of the pupils over the match, from the
-## pupil-ticks observe() counted, against an even split, times eye_pupil_mult. No pupil ever locked counts as even.
+## pupil-ticks observe() counted, against an even split, times eye_pupil_mult; plus eye_drift, so an even match still
+## costs you. No pupil ever locked counts as even.
 ## (Average favour at full time drifts back to 50 by design, so it barely moved the Eye; the pupils are what you watch.)
 func eye_delta(team: int) -> float:
 	var total := pupil_ticks[0] + pupil_ticks[1]
 	var share := 0.5 if total == 0 else float(pupil_ticks[team]) / total
-	return (share - 0.5) * _balance.eye_pupil_mult
+	return (share - 0.5) * _balance.eye_pupil_mult + _balance.eye_drift
 
 
 ## The run's end for these meter values, if they end it: both at or below smite_threshold is SMITTEN (it outranks

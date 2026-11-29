@@ -64,6 +64,7 @@ citizens_loss = -5.0
 citizens_upset_win = 3.0
 citizens_upset_loss = -3.0
 eye_pupil_mult = 40.0
+eye_drift = -1.5
 sack_threshold = 15.0
 smite_threshold = 25.0
 squad_quality_base = 50.0
