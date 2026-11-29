@@ -138,6 +138,10 @@ func _ready() -> void:
 	_hud.add_theme_font_size_override("font_size", HUD_FONT_SIZE)
 	_hud.position = Vector2(shout_bar.size.x + 4.0, 2.0)
 	_hud.size = Vector2(PITCH_AREA.x - _hud.position.x - 4.0, HUD_FONT_SIZE + 4.0)
+	# The shout strip's backing, since a strong tilt the other way leaves bare grass under the text.
+	var hud_backing := StyleBoxFlat.new()
+	hud_backing.bg_color = ShoutBar.BACKING
+	_hud.add_theme_stylebox_override("normal", hud_backing)
 	panel = PlayerPanel.new()
 	panel.view = self
 	panel.balance = _balance
