@@ -13,7 +13,7 @@ const GUTTER: float = 2.0
 ## The bar's top, in local coordinates; the bench row sits above it.
 const BAR_TOP: float = 48.0
 const PAD: float = 3.0
-const FONT_SIZE: int = 9
+const FONT_SIZE: int = 8  # the theme font's native size, like SMALL_FONT_SIZE
 const SMALL_FONT_SIZE: int = 8
 const BAR_WIDTH: float = 36.0
 const BAR_HEIGHT: float = 5.0
@@ -158,7 +158,7 @@ func _draw() -> void:
 ## A card for `p`: greyed if `off`, with `note` (sent off, queued, ...) in place of the Grace and Wretch markers.
 ## Row 1 shirt, role and markers; row 2 the favour bar; row 3 the name.
 func _draw_card(r: Rect2, p: PlayerState, off: bool, note: String) -> void:
-	var font := ThemeDB.fallback_font
+	var font := get_theme_default_font()
 	draw_rect(r, CARD_OFF_COLOR if off else CARD_COLOR)
 	var text := TEXT_OFF_COLOR if off else TEXT_COLOR
 	var baseline := r.position.y + 1.0 + font.get_ascent(FONT_SIZE)
@@ -197,7 +197,7 @@ func _draw_card(r: Rect2, p: PlayerState, off: bool, note: String) -> void:
 
 ## `text` cut down to fit `width` pixels at SMALL_FONT_SIZE.
 func _fit(text: String, width: float) -> String:
-	var font := ThemeDB.fallback_font
+	var font := get_theme_default_font()
 	while text.length() > 1 and font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, SMALL_FONT_SIZE).x > width:
 		text = text.left(-1)
 	return text

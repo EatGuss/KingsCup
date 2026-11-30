@@ -29,7 +29,8 @@ const PX_PER_M: float = 3.56
 ## opacities at full tilt (scaled like the tilt angle), clear in the middle; under the lines so they stay sharp.
 const SLOPE_SHADE_DARK: float = 0.25
 const SLOPE_SHADE_LIGHT: float = 0.12
-const HUD_FONT_SIZE: int = 10
+# Text sizes are the theme fonts' native ones only (view/ui/pixel_theme.tres): 8 for the body font, 16 for Heading.
+const HUD_FONT_SIZE: int = 8
 # Placeholder look until sprites exist: sizes in pixels, pitch markings in metres.
 const PLAYER_RADIUS: float = 4.0
 const BALL_RADIUS: float = 1.5
@@ -42,14 +43,16 @@ const LINE_COLOR: Color = Color(1.0, 1.0, 1.0, 0.8)
 const TEAM_COLORS: Array[Color] = [Color("d94a3d"), Color("3d6fd9")]
 const KEEPER_COLORS: Array[Color] = [Color("f2b33d"), Color("3dd9c4")]
 const RESTART_LABELS: Array[String] = ["", "Kick-off", "Throw-in", "Goal kick", "Corner", "Free kick"]  # by RestartKind
-const GOAL_FONT_SIZE: int = 48
-const LABEL_FONT_SIZE: int = 10
+## GOAL! and Full time: the Heading font at its native size, magnified GOAL_SCALE times by whole pixels.
+const GOAL_FONT_SIZE: int = 16
+const GOAL_SCALE: float = 3.0
+const LABEL_FONT_SIZE: int = 8
 const BANNER_COLOR: Color = Color(1.0, 0.9, 0.3)
 ## A Wretch's circle, in place of his kit colour.
 const WRETCH_COLOR: Color = Color("6b3fa0")
 ## Banners for a red card or a Wretch, after GOAL!: their icon at BANNER_ICON_SCALE (integer only), then the text.
 const BANNER_SECONDS: float = 2.0
-const BANNER_FONT_SIZE: int = 20
+const BANNER_FONT_SIZE: int = 16  # Heading
 const BANNER_ICON_SCALE: float = 3.0
 ## Shout feedback: an up-arrow over each player a shout named, for this many ticks.
 const SHOUT_ARROW_TICKS: int = 4
@@ -373,20 +376,21 @@ func _draw() -> void:
 					Vector2(at.x - 3.0, base)]), SHOUT_ARROW_COLOR)
 	draw_circle(ball_screen(), BALL_RADIUS, Color.WHITE)  # after the goals, so a ball in the net shows inside it
 
-	draw_set_transform_matrix(transform.affine_inverse())  # undo the tilt: the text stays level
-	var font := ThemeDB.fallback_font
-	var width := pitch.x * PX_PER_M
-	if sim.is_finished():
-		draw_string(font, to_screen(Vector2(0.0, MatchSim.CENTRE.y)), "Full time", HORIZONTAL_ALIGNMENT_CENTER, width,
-				GOAL_FONT_SIZE, BANNER_COLOR)
-	elif sim.tick <= _goal_until_tick:
-		draw_string(font, to_screen(Vector2(0.0, MatchSim.CENTRE.y)), "GOAL!", HORIZONTAL_ALIGNMENT_CENTER, width,
-				GOAL_FONT_SIZE, BANNER_COLOR)
+	var level := transform.affine_inverse()  # undo the tilt: the text stays level
+	draw_set_transform_matrix(level)
+	var theme := ThemeDB.get_project_theme()
+	var heading := theme.get_font("font", "Heading")
+	if sim.is_finished() or sim.tick <= _goal_until_tick:
+		var text := "Full time" if sim.is_finished() else "GOAL!"
+		var at := to_screen(MatchSim.CENTRE) / GOAL_SCALE  # its baseline on the halfway line, as before
+		at.x -= heading.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, GOAL_FONT_SIZE).x / 2.0
+		draw_set_transform_matrix(level.scaled_local(Vector2.ONE * GOAL_SCALE))
+		draw_string(heading, at.round(), text, HORIZONTAL_ALIGNMENT_LEFT, -1, GOAL_FONT_SIZE, BANNER_COLOR)
 	elif not _banners.is_empty():
-		_draw_banner(font, _banners[0])
+		_draw_banner(heading, _banners[0])
 	elif sim.dead_ball:
-		draw_string(font, to_screen(Vector2(0.0, pitch.y - 2.0)), RESTART_LABELS[sim.restart_kind],
-				HORIZONTAL_ALIGNMENT_CENTER, width, LABEL_FONT_SIZE)
+		draw_string(theme.default_font, to_screen(Vector2(0.0, pitch.y - 2.0)), RESTART_LABELS[sim.restart_kind],
+				HORIZONTAL_ALIGNMENT_CENTER, pitch.x * PX_PER_M, LABEL_FONT_SIZE)
 
 
 ## A RED or WRETCHED banner across the middle of the pitch area, in screen space: its icon at BANNER_ICON_SCALE, then
@@ -398,7 +402,7 @@ func _draw_banner(font: Font, banner: Dictionary) -> void:
 	var text_width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, BANNER_FONT_SIZE).x
 	var gap := 8.0
 	var centre := PITCH_AREA / 2.0
-	var left := centre.x - (icon_size.x + gap + text_width) / 2.0
+	var left := roundf(centre.x - (icon_size.x + gap + text_width) / 2.0)
 	draw_texture_rect(icon, Rect2(Vector2(left, centre.y - icon_size.y / 2.0), icon_size), false)
 	var baseline := centre.y + (font.get_ascent(BANNER_FONT_SIZE) - font.get_descent(BANNER_FONT_SIZE)) / 2.0
 	draw_string(font, Vector2(left + icon_size.x + gap, baseline), text, HORIZONTAL_ALIGNMENT_LEFT, -1, BANNER_FONT_SIZE,

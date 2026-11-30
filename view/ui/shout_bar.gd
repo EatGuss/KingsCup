@@ -6,7 +6,7 @@ extends Control
 
 const HYPE_RECT: Rect2 = Rect2(2.0, 2.0, 44.0, 16.0)
 const BUTTON_LEFT: float = 48.0
-const BUTTON_WIDTH: float = 48.0
+const BUTTON_WIDTH: float = 62.0  # the widest label, "PRECISE 2" (58 px in the pixel font), with 2 px each side
 const BUTTON_GAP: float = 3.0
 const BUTTON_HEIGHT: float = 16.0
 const KEY_HINT_HEIGHT: float = 9.0
@@ -53,7 +53,7 @@ func _draw() -> void:
 	var sim := view.sim
 	if sim == null:
 		return
-	var font := ThemeDB.fallback_font
+	var font := get_theme_default_font()
 	draw_rect(Rect2(Vector2.ZERO, size), BACKING)
 	# Hype: a gradient from HYPE_EMPTY at the left to the colour of the current level at the fill's edge.
 	var hype := sim.hype(view.player_team)
@@ -76,5 +76,5 @@ func _draw() -> void:
 		draw_rect(r, BUTTON_COLOR if on else BUTTON_OFF_COLOR)
 		draw_string(font, Vector2(r.position.x, baseline), "%s %d" % [s.short_name, s.hype_cost],
 				HORIZONTAL_ALIGNMENT_CENTER, r.size.x, FONT_SIZE, TEXT_COLOR if on else TEXT_OFF_COLOR)
-		draw_string(font, Vector2(r.position.x, r.end.y + 1.0 + font.get_ascent(FONT_SIZE - 1)), KEYS[slot],
-				HORIZONTAL_ALIGNMENT_CENTER, r.size.x, FONT_SIZE - 1, TEXT_OFF_COLOR)
+		draw_string(font, Vector2(r.position.x, r.end.y + 1.0 + font.get_ascent(FONT_SIZE)), KEYS[slot],
+				HORIZONTAL_ALIGNMENT_CENTER, r.size.x, FONT_SIZE, TEXT_OFF_COLOR)

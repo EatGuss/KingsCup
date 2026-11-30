@@ -1,0 +1,11 @@
+[gd_resource type="Theme" format=3]
+
+[ext_resource type="FontFile" path="res://assets/fonts/PixelOperator8.ttf" id="1_body"]
+[ext_resource type="FontFile" path="res://assets/fonts/PixelOperator.ttf" id="2_heading"]
+
+[resource]
+default_font = ExtResource("1_body")
+default_font_size = 8
+Heading/base_type = &"Label"
+Heading/font_sizes/font_size = 16
+Heading/fonts/font = ExtResource("2_heading")

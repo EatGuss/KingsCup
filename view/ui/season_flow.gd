@@ -20,9 +20,13 @@ const EYE_CROP_HEIGHT: float = 100.0
 const BLINK_FRAMES: Array[int] = [0, 1, 2, 3, 2, 1, 0]
 const BLINK_EVERY_SECONDS: float = 8.0
 const BLINK_FRAME_SECONDS: float = 0.08
-const TITLE_SIZE: int = 14
-const TEXT_SIZE: int = 10
-const SMALL_SIZE: int = 9
+## The pixel fonts' native sizes only (the project theme, view/ui/pixel_theme.tres): titles in its Heading variation,
+## everything else in the body font.
+const TITLE_SIZE: int = 16
+const TEXT_SIZE: int = 8
+const SMALL_SIZE: int = 8
+## On club select, each manager race's shout list wraps at this width so the row fits the screen.
+const RACE_SHOUTS_WIDTH: float = 200.0
 const MARGIN: int = 10
 const BACK_COLOR: Color = Color("14171b")
 const HIGHLIGHT: Color = Color(1.0, 0.85, 0.3)
@@ -58,8 +62,6 @@ var _blink_clock: float = 0.0
 
 func _ready() -> void:
 	size = get_viewport_rect().size
-	theme = Theme.new()
-	theme.default_font_size = TEXT_SIZE
 	_clubs = Season.load_clubs()
 	_races = Season.load_races()
 	for path in EYE_PATHS:
@@ -164,7 +166,9 @@ func _show_club_select() -> void:
 		b.button_pressed = r == _pick_race
 		b.name = "Race%d" % r
 		b.tooltip_text = ", ".join(race.shouts.map(func(s: ShoutData) -> String: return s.display_name))
-		_label(race_col, "  " + b.tooltip_text, SMALL_SIZE, DIM)
+		var shouts := _label(race_col, b.tooltip_text, SMALL_SIZE, DIM)
+		shouts.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART  # the elf's list is wider than the row has room for
+		shouts.custom_minimum_size.x = RACE_SHOUTS_WIDTH
 	var start := _button(race_col, "Start the season", _on_start)
 	start.name = "Start"
 	_label(box, "Arrows or Tab to move, Enter to choose.   Season seed %d" % season.season_seed, SMALL_SIZE, DIM)
@@ -352,6 +356,8 @@ func _meter(parent: Control, title: String, value: float) -> void:
 func _label(parent: Control, text: String, font_size: int = TEXT_SIZE, color: Color = Color.WHITE) -> Label:
 	var l := Label.new()
 	l.text = text
+	if font_size == TITLE_SIZE:
+		l.theme_type_variation = &"Heading"
 	l.add_theme_font_size_override("font_size", font_size)
 	l.add_theme_color_override("font_color", color)
 	parent.add_child(l)
