@@ -9,7 +9,8 @@ extends Node2D
 ## The DebugOverlay child toggles itself with F1; the MatchAudio child plays each tick's events and mutes on M.
 ## The pitch fills PITCH_AREA at the top; the PlayerPanel bar runs along the bottom, and the ShoutBar strip and HUD line
 ## overlay the pitch area's top corners (all created here, on the HUD layer).
-## The whole node (pitch, players, ball, overlay) tilts with the sim; the HUD and the GOAL!/restart text stay level.
+## The pitch tilts with the sim in perspective (project()): the downhill end drawn wider and lower, the raised end narrower
+## and higher. The node never rotates; everything in pitch space, the F1 overlay included, goes through to_screen().
 
 const DEFAULT_SEED: int = 42
 const TICK_LENGTH: float = 1.0 / SimTime.TICK_RATE
@@ -22,19 +23,21 @@ const MANAGER_PATHS: Array[String] = ["res://data/managers/orc.tres", "res://dat
 ## The top part of the 640x360 viewport that holds the pitch, the HUD line and the shout strip; the bar takes the rest.
 const PITCH_AREA: Vector2 = Vector2(640.0, 312.0)
 const BAR_HEIGHT: float = 48.0
-## The largest two-decimal scale that fits the pitch rotated by MAX_TILT_DEGREES into PITCH_AREA with 4 px to spare:
-## at 10 deg its bounding box is 115.21 x 85.20 m, and (312 - 8) / 85.20 = 3.568 (the width allows 5.49).
-const PX_PER_M: float = 3.56
+## Pixels per metre. With room for 10% keystone growth on both axes plus 4 px margins, PITCH_AREA allows
+## min((640 - 8) / 115.5, (312 - 8) / 74.8) = 4.06; 4.0 makes the level pitch a whole 420 x 272 px at a whole-pixel
+## origin, (110, 20).
+const PX_PER_M: float = 4.0
 ## Shading across a tilted pitch so it reads as a slope: black at the raised end, white at the downhill end, at these
-## opacities at full tilt (scaled like the tilt angle), clear in the middle; under the lines so they stay sharp.
-const SLOPE_SHADE_DARK: float = 0.25
-const SLOPE_SHADE_LIGHT: float = 0.12
+## opacities at full tilt (scaled like the keystone), clear in the middle; under the lines so they stay sharp.
+const SLOPE_SHADE_DARK: float = 0.6
+const SLOPE_SHADE_LIGHT: float = 0.3
 # Text sizes are the theme fonts' native ones only (view/ui/pixel_theme.tres): 8 for the body font, 16 for Heading.
 const HUD_FONT_SIZE: int = 8
 # Placeholder look until sprites exist: sizes in pixels, pitch markings in metres.
 const PLAYER_RADIUS: float = 4.0
 const BALL_RADIUS: float = 1.5
 const CENTRE_CIRCLE_RADIUS: float = 9.15
+const CIRCLE_POINTS: int = 48
 const BOX_SIZE: Vector2 = Vector2(16.5, 40.32)
 const SIX_YARD_SIZE: Vector2 = Vector2(5.5, 18.32)
 const GOAL_SIZE: Vector2 = Vector2(2.0, 7.32)
@@ -64,8 +67,12 @@ const BEAM_FRAMES: int = 9
 const BEAM_FRAME_SECONDS: float = 0.1
 ## Pixels the beam's bottom edge sits below the player's centre, in pitch space: its pool is ground he stands in front of.
 const GRACE_BEAM_Y_OFFSET: float = 6.0
-## Pitch rotation at full tilt (one team holding every pupil), with the downhill end lower on screen.
-const MAX_TILT_DEGREES: float = 10.0
+## The tilt in perspective. At full tilt (one team holding every pupil) the two goal lines differ in length by this share
+## of the pitch's width, the downhill end's the longer.
+const KEYSTONE_MAX: float = 0.10
+## How far each end moves down, as a share of the width it gains (the raised end, losing width, moves up): the height cue,
+## balanced against the width cue. 0.5 keeps the top touchline level.
+const KEYSTONE_LIFT: float = 0.5
 ## Time constant, in real seconds, of the drawn tilt chasing the sim's; it hides the 4 Hz tick steps.
 const TILT_SMOOTH_SECONDS: float = 0.15
 
@@ -104,8 +111,8 @@ var _prev_ball: Vector2
 var _curr_ball: Vector2
 ## The GOAL! banner shows until sim.tick passes this: the goal's pause.
 var _goal_until_tick: int = -1
-## The pitch rotation drawn this frame, in radians; eases toward target_tilt_angle().
-var _tilt_angle: float = 0.0
+## The keystone drawn this frame, signed toward the downhill +x end; eases toward target_keystone().
+var _keystone: float = 0.0
 var _managers: Array[ManagerData] = []
 ## The two sides' names for the HUD and banners, home first.
 var _team_names: PackedStringArray = PackedStringArray(["Home", "Away"])
@@ -224,8 +231,7 @@ func _process(delta: float) -> void:
 	else:
 		_hud.text = "%d - %d   %d'   pupils %d : %d   seed %d   %s" % [
 			sim.score[0], sim.score[1], minute, sim.pupils_on(0), sim.pupils_on(1), match_seed, state]
-	_tilt_angle = lerpf(target_tilt_angle(), _tilt_angle, exp(-delta / TILT_SMOOTH_SECONDS))  # real time, any speed
-	transform = pitch_transform(_tilt_angle)
+	_keystone = lerpf(target_keystone(), _keystone, exp(-delta / TILT_SMOOTH_SECONDS))  # real time, any speed
 	_beam_clock = fmod(_beam_clock + delta, BEAM_FRAMES * BEAM_FRAME_SECONDS)  # real time, any speed or paused
 	if not _banners.is_empty() and sim.tick > _goal_until_tick:  # real time, any speed or paused; GOAL! goes first
 		_banner_left -= delta
@@ -241,17 +247,20 @@ func _process(delta: float) -> void:
 		match_finished.emit()
 
 
-## The pitch rotation the sim's tilt asks for, in radians. downhill_x() is the tilt normalised to full tilt and signed
-## toward +x; the square root makes the usual small tilts visible. Positive is clockwise on screen, so the +x end drops.
-func target_tilt_angle() -> float:
+## The keystone the sim's tilt asks for, signed toward the downhill +x end: KEYSTONE_MAX at full tilt. downhill_x() is the
+## tilt normalised to full tilt and signed toward +x; the square root makes the usual small tilts visible.
+func target_keystone() -> float:
 	var d := sim.downhill_x()
-	return deg_to_rad(MAX_TILT_DEGREES) * signf(d) * sqrt(absf(d))
+	return KEYSTONE_MAX * signf(d) * sqrt(absf(d))
 
 
-## This node's transform for the pitch rotated by `angle` radians about its centre.
-func pitch_transform(angle: float) -> Transform2D:
-	var pivot := to_screen(MatchSim.CENTRE)
-	return Transform2D(angle, pivot - pivot.rotated(angle))
+## Pitch metres `m` to this node's pixels with the pitch tilted by `keystone` (signed toward the downhill +x end). Across
+## the pitch, distances from the halfway line scale linearly along it, from 1 - |keystone|/2 at the raised goal line to
+## 1 + |keystone|/2 at the downhill one, and each point moves down by KEYSTONE_LIFT of the width its line gains.
+func project(m: Vector2, keystone: float) -> Vector2:
+	var mid := MatchSim.CENTRE.y
+	var s := 1.0 + keystone * (m.x / MatchSim.PITCH_SIZE.x - 0.5)
+	return _origin + Vector2(m.x, mid + (m.y - mid) * s + KEYSTONE_LIFT * (s - 1.0) * MatchSim.PITCH_SIZE.y) * PX_PER_M
 
 
 ## True while play is paused: by Space, or by the view itself at halftime.
@@ -264,9 +273,9 @@ func beam_frame(id: int) -> int:
 	return (int(_beam_clock / BEAM_FRAME_SECONDS) + id) % BEAM_FRAMES
 
 
-## Pitch metres to this node's pixels.
+## Pitch metres to this node's pixels, at the drawn tilt.
 func to_screen(m: Vector2) -> Vector2:
-	return _origin + m * PX_PER_M
+	return project(m, _keystone)
 
 
 ## Interpolated on-screen position of player `id`.
@@ -345,11 +354,15 @@ func _draw() -> void:
 	if sim == null:
 		return
 	var pitch := MatchSim.PITCH_SIZE
-	draw_rect(Rect2(to_screen(Vector2.ZERO), pitch * PX_PER_M), GRASS_COLOR)
+	var corners := _projected_rect(Vector2.ZERO, pitch)
+	draw_colored_polygon(corners, GRASS_COLOR)
 	_draw_slope_shade()
-	draw_rect(Rect2(to_screen(Vector2.ZERO), pitch * PX_PER_M), LINE_COLOR, false)
+	draw_polyline(corners + PackedVector2Array([corners[0]]), LINE_COLOR)
 	draw_line(to_screen(Vector2(MatchSim.CENTRE.x, 0.0)), to_screen(Vector2(MatchSim.CENTRE.x, pitch.y)), LINE_COLOR)
-	draw_arc(to_screen(MatchSim.CENTRE), CENTRE_CIRCLE_RADIUS * PX_PER_M, 0.0, TAU, 48, LINE_COLOR)
+	var circle := PackedVector2Array()
+	for i in CIRCLE_POINTS + 1:
+		circle.append(to_screen(MatchSim.CENTRE + Vector2.from_angle(TAU * i / CIRCLE_POINTS) * CENTRE_CIRCLE_RADIUS))
+	draw_polyline(circle, LINE_COLOR)
 	for end: float in [0.0, pitch.x]:
 		var inward := 1.0 if end == 0.0 else -1.0
 		_draw_box(end, inward, BOX_SIZE)
@@ -376,15 +389,13 @@ func _draw() -> void:
 					Vector2(at.x - 3.0, base)]), SHOUT_ARROW_COLOR)
 	draw_circle(ball_screen(), BALL_RADIUS, Color.WHITE)  # after the goals, so a ball in the net shows inside it
 
-	var level := transform.affine_inverse()  # undo the tilt: the text stays level
-	draw_set_transform_matrix(level)
 	var theme := ThemeDB.get_project_theme()
 	var heading := theme.get_font("font", "Heading")
 	if sim.is_finished() or sim.tick <= _goal_until_tick:
 		var text := "Full time" if sim.is_finished() else "GOAL!"
 		var at := to_screen(MatchSim.CENTRE) / GOAL_SCALE  # its baseline on the halfway line, as before
 		at.x -= heading.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, GOAL_FONT_SIZE).x / 2.0
-		draw_set_transform_matrix(level.scaled_local(Vector2.ONE * GOAL_SCALE))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * GOAL_SCALE)
 		draw_string(heading, at.round(), text, HORIZONTAL_ALIGNMENT_LEFT, -1, GOAL_FONT_SIZE, BANNER_COLOR)
 	elif not _banners.is_empty():
 		_draw_banner(heading, _banners[0])
@@ -412,10 +423,10 @@ func _draw_banner(font: Font, banner: Dictionary) -> void:
 ## Shading that makes the tilt read as a slope rather than a crooked camera: dark toward the raised end, light toward
 ## the downhill one, clear across the middle, scaled by the drawn tilt. In pitch space, under the lines.
 func _draw_slope_shade() -> void:
-	var t := absf(_tilt_angle) / deg_to_rad(MAX_TILT_DEGREES)
+	var t := absf(_keystone) / KEYSTONE_MAX
 	if t <= 0.0:
 		return
-	var raised_x := 0.0 if _tilt_angle > 0.0 else MatchSim.PITCH_SIZE.x  # a positive tilt drops the +x end
+	var raised_x := 0.0 if _keystone > 0.0 else MatchSim.PITCH_SIZE.x  # a positive keystone puts the downhill end at +x
 	var dark := Color(0.0, 0.0, 0.0, SLOPE_SHADE_DARK * t)
 	var light := Color(1.0, 1.0, 1.0, SLOPE_SHADE_LIGHT * t)
 	_shade_band(raised_x, MatchSim.CENTRE.x, dark, Color(dark, 0.0))
@@ -431,6 +442,11 @@ func _shade_band(x0: float, x1: float, c0: Color, c1: Color) -> void:
 
 ## A box centred on the goal at goal-line x `end`, `size.x` deep in direction `dir` and `size.y` wide.
 func _draw_box(end: float, dir: float, size: Vector2) -> void:
-	var corner := Vector2(end, MatchSim.CENTRE.y - size.y / 2.0)
-	var box := Rect2(to_screen(corner), Vector2(dir * size.x, size.y) * PX_PER_M).abs()
-	draw_rect(box, LINE_COLOR, false)
+	var corners := _projected_rect(Vector2(end, MatchSim.CENTRE.y - size.y / 2.0), Vector2(dir * size.x, size.y))
+	draw_polyline(corners + PackedVector2Array([corners[0]]), LINE_COLOR)
+
+
+## The corners of the pitch-space rect at `pos` (metres) of `size`, projected, in order round it from `pos`.
+func _projected_rect(pos: Vector2, size: Vector2) -> PackedVector2Array:
+	return PackedVector2Array([to_screen(pos), to_screen(pos + Vector2(size.x, 0.0)), to_screen(pos + size),
+			to_screen(pos + Vector2(0.0, size.y))])

@@ -1,8 +1,8 @@
 class_name ShoutBar
 extends Control
 ## The strip at the pitch's top-left: your hype bar and three shout buttons ("BLOOD 4"), with the Q/W/E keys hinted
-## beneath. It overlays the pitch area on a translucent backing, since the raised corner of a steeply tilted pitch can
-## reach under it. Reads the sim; its only write is fire_shout() on a click (Q/W/E do the same).
+## beneath. It overlays the pitch area on a translucent backing, since the pitch's top-left corner sits under it.
+## Reads the sim; its only write is fire_shout() on a click (Q/W/E do the same).
 
 const HYPE_RECT: Rect2 = Rect2(2.0, 2.0, 44.0, 16.0)
 const BUTTON_LEFT: float = 48.0

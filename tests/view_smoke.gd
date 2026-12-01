@@ -38,12 +38,13 @@ func _process(_delta: float) -> bool:
 		_check_corners()
 	if _restart_frame < 0:
 		var downhill := _view.sim.downhill_x()
-		if absf(downhill) > 0.05:  # the end the ball rolls toward sits lower on screen
-			# The drawn angle lags the sim (and is on the old side just after halftime): check where it's heading.
-			var t := _view.pitch_transform(_view.target_tilt_angle())
-			var drop := (t * _view.to_screen(Vector2(MatchSim.PITCH_SIZE.x, 0.0))).y - (t * _view.to_screen(Vector2.ZERO)).y
-			_check(signf(drop) == signf(downhill), "pitch tilts the wrong way: downhill %+.2f, +x end drop %+.1f px"
-					% [downhill, drop])
+		if absf(downhill) > 0.05:  # the end the ball rolls toward is drawn wider and lower
+			# The drawn keystone lags the sim (and is on the old side just after halftime): check where it's heading.
+			var k := _view.target_keystone()
+			var down := _goal_line(MatchSim.PITCH_SIZE.x if downhill > 0.0 else 0.0, k)
+			var up := _goal_line(0.0 if downhill > 0.0 else MatchSim.PITCH_SIZE.x, k)
+			_check(down.x > up.x and down.y > up.y, ("pitch tilts the wrong way: downhill %+.2f, downhill goal line %.1f px"
+					+ " long centred at y %.1f, raised one %.1f px at y %.1f") % [downhill, down.x, down.y, up.x, up.y])
 		var hud := (_view.get_node("HUD/Label") as Label).get_global_rect()
 		_check(Rect2(Vector2.ZERO, MatchView.PITCH_AREA).encloses(hud) and not hud.intersects(_view.shout_bar.get_global_rect()),
 				"HUD line at %s leaves the pitch area or meets the shout strip" % hud)
@@ -149,16 +150,22 @@ func _check_halftime_sub() -> void:
 			"picking a bench player didn't queue a substitution")
 
 
-## At full tilt either way, all four pitch corners (where a ball on a corner flag sits) are inside the pitch area with
-## 4 px to spare, clear of the bar.
+## At full tilt either way, all four projected pitch corners (where a ball on a corner flag sits) are inside the pitch
+## area with 4 px to spare, clear of the bar.
 func _check_corners() -> void:
 	var screen := Rect2(Vector2.ZERO, MatchView.PITCH_AREA).grow(-4.0)
 	var size := MatchSim.PITCH_SIZE
-	for angle: float in [deg_to_rad(MatchView.MAX_TILT_DEGREES), -deg_to_rad(MatchView.MAX_TILT_DEGREES)]:
-		var t := _view.pitch_transform(angle)
+	for k: float in [MatchView.KEYSTONE_MAX, -MatchView.KEYSTONE_MAX]:
 		for corner: Vector2 in [Vector2.ZERO, Vector2(size.x, 0.0), Vector2(0.0, size.y), size]:
-			var at := t * _view.to_screen(corner)
-			_check(screen.has_point(at), "corner %s at %+.0f deg is off screen at %s" % [corner, rad_to_deg(angle), at])
+			var at := _view.project(corner, k)
+			_check(screen.has_point(at), "corner %s at keystone %+.2f is off screen at %s" % [corner, k, at])
+
+
+## The goal line at pitch x `x`, projected at `keystone`: Vector2(its length in px, its centre's y).
+func _goal_line(x: float, keystone: float) -> Vector2:
+	var top := _view.project(Vector2(x, 0.0), keystone)
+	var bottom := _view.project(Vector2(x, MatchSim.PITCH_SIZE.y), keystone)
+	return Vector2(bottom.y - top.y, (top.y + bottom.y) / 2.0)
 
 
 ## A left click (press and release) at `at`, in viewport coordinates.
