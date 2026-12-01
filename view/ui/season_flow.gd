@@ -5,7 +5,8 @@ extends Control
 ## keyboard (arrows and Tab move, Enter or Space presses) as well as the mouse; each screen's main button takes focus,
 ## and focus is released when a match starts so Space reaches the match's pause.
 ## Panoptes watches from the top of club select, the hub and the endings, at 1x (cropped on club select, never scaled),
-## open, or shut on a sacking or a smiting; it blinks on club select and the hub. Never during a match.
+## open, or shut on a sacking or a smiting; it blinks on club select and the hub. Never during a match. The frame is
+## narrower than the screen, so its outermost pixel columns are stretched out to the edges to carry the sky across.
 
 ## Panoptes' frames, open to shut.
 const EYE_PATHS: Array[String] = [
@@ -81,13 +82,14 @@ func _draw() -> void:
 	if _eye_mode == 0:
 		return
 	var frame := _eye_frames[_eye_frame()]
-	var at := Vector2((size.x - frame.get_width()) / 2.0, 0.0)
-	if _eye_mode == 1:
-		draw_texture(frame, at)
-	else:
-		var h := frame.get_height()
-		draw_texture_rect_region(frame, Rect2(at, Vector2(frame.get_width(), EYE_CROP_HEIGHT)),
-				Rect2(0.0, h - EYE_CROP_HEIGHT, frame.get_width(), EYE_CROP_HEIGHT))
+	var w := float(frame.get_width())
+	var h := _eye_height(_eye_mode)  # the frame's bottom h px show: all of it, or the crop
+	var src_y := frame.get_height() - h
+	var left := (size.x - w) / 2.0
+	draw_texture_rect_region(frame, Rect2(left, 0.0, w, h), Rect2(0.0, src_y, w, h))
+	# The sky goes on past the frame: its outermost pixel columns, stretched out to the screen's edges.
+	draw_texture_rect_region(frame, Rect2(0.0, 0.0, left, h), Rect2(0.0, src_y, 1.0, h))
+	draw_texture_rect_region(frame, Rect2(left + w, 0.0, size.x - left - w, h), Rect2(w - 1.0, src_y, 1.0, h))
 
 
 ## The frame showing now: the resting one, or a step of the blink that ends each BLINK_EVERY_SECONDS (so a screen
