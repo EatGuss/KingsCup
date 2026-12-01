@@ -4,8 +4,12 @@ extends Control
 ## beneath. It overlays the pitch area on a translucent backing, since the pitch's top-left corner sits under it.
 ## Reads the sim; its only write is fire_shout() on a click (Q/W/E do the same).
 
-const HYPE_RECT: Rect2 = Rect2(2.0, 2.0, 44.0, 16.0)
-const BUTTON_LEFT: float = 48.0
+## The hype bar: HYPE_FRAME_PATH's frame art over this rect, the fill inside its empty interior (HYPE_FILL_INSET, from
+## the frame's top-left) so it never covers the outline.
+const HYPE_RECT: Rect2 = Rect2(2.0, 2.0, 104.0, 16.0)
+const HYPE_FRAME_PATH: String = "res://assets/sprites/hype_bar_frame.png"
+const HYPE_FILL_INSET: Rect2 = Rect2(4.0, 5.0, 96.0, 6.0)
+const BUTTON_LEFT: float = 110.0  # 4 px right of the hype frame
 const BUTTON_WIDTH: float = 62.0  # the widest label, "PRECISE 2" (58 px in the pixel font), with 2 px each side
 const BUTTON_GAP: float = 3.0
 const BUTTON_HEIGHT: float = 16.0
@@ -24,9 +28,12 @@ const TEXT_OFF_COLOR: Color = Color("6c7078")
 var view: MatchView
 var balance: BalanceData
 
+var _hype_frame: Texture2D
+
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	_hype_frame = load(HYPE_FRAME_PATH) as Texture2D
 	size = Vector2(BUTTON_LEFT + 3.0 * BUTTON_WIDTH + 2.0 * BUTTON_GAP + 2.0, HYPE_RECT.end.y + 2.0 + KEY_HINT_HEIGHT)
 
 
@@ -58,13 +65,14 @@ func _draw() -> void:
 	# Hype: a gradient from HYPE_EMPTY at the left to the colour of the current level at the fill's edge.
 	var hype := sim.hype(view.player_team)
 	var level := clampf(float(hype) / maxi(balance.hype_max, 1), 0.0, 1.0)
-	draw_rect(HYPE_RECT, BAR_BACK)
+	var fill := Rect2(HYPE_RECT.position + HYPE_FILL_INSET.position, HYPE_FILL_INSET.size)
+	draw_rect(fill, BAR_BACK)
 	if level > 0.0:
-		var r := HYPE_RECT
-		var right := r.position.x + r.size.x * level
+		var right := fill.position.x + fill.size.x * level
 		var edge := HYPE_EMPTY.lerp(HYPE_FULL, level)
-		draw_polygon(PackedVector2Array([r.position, Vector2(right, r.position.y), Vector2(right, r.end.y),
-				Vector2(r.position.x, r.end.y)]), PackedColorArray([HYPE_EMPTY, edge, edge, HYPE_EMPTY]))
+		draw_polygon(PackedVector2Array([fill.position, Vector2(right, fill.position.y), Vector2(right, fill.end.y),
+				Vector2(fill.position.x, fill.end.y)]), PackedColorArray([HYPE_EMPTY, edge, edge, HYPE_EMPTY]))
+	draw_texture(_hype_frame, HYPE_RECT.position)
 	var baseline := HYPE_RECT.position.y + (HYPE_RECT.size.y + font.get_ascent(FONT_SIZE) - font.get_descent(FONT_SIZE)) / 2.0
 	draw_string(font, Vector2(HYPE_RECT.position.x, baseline), "%d" % hype, HORIZONTAL_ALIGNMENT_CENTER,
 			HYPE_RECT.size.x, FONT_SIZE, TEXT_COLOR)

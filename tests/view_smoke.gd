@@ -36,6 +36,7 @@ func _process(_delta: float) -> bool:
 	if _frame == 1:
 		_press(KEY_3)
 		_check_corners()
+		_check_background()
 	if _restart_frame < 0:
 		var downhill := _view.sim.downhill_x()
 		if absf(downhill) > 0.05:  # the end the ball rolls toward is drawn wider and lower
@@ -159,6 +160,21 @@ func _check_corners() -> void:
 		for corner: Vector2 in [Vector2.ZERO, Vector2(size.x, 0.0), Vector2(0.0, size.y), size]:
 			var at := _view.project(corner, k)
 			_check(screen.has_point(at), "corner %s at keystone %+.2f is off screen at %s" % [corner, k, at])
+
+
+## The background's big flame goes on the raised end, the one drawn shorter (and dark in the slope shading), and a band
+## either side of the switch holds the state so a hovering tilt doesn't strobe.
+func _check_background() -> void:
+	var k := MatchView.KEYSTONE_MAX
+	var neutral := MatchView.Background.NEUTRAL
+	var left := MatchView.Background.FLAME_LEFT
+	var raised_left := _goal_line(0.0, k).x < _goal_line(MatchSim.PITCH_SIZE.x, k).x
+	_check(raised_left and MatchView.background_for(k, neutral) == left, "big flame not on the raised end at keystone +")
+	raised_left = _goal_line(0.0, -k).x < _goal_line(MatchSim.PITCH_SIZE.x, -k).x
+	_check(not raised_left and MatchView.background_for(-k, neutral) == MatchView.Background.FLAME_RIGHT,
+			"big flame not on the raised end at keystone -")
+	_check(MatchView.background_for(0.2 * k, neutral) == neutral and MatchView.background_for(0.2 * k, left) == left
+			and MatchView.background_for(0.1 * k, left) == neutral, "the background doesn't hold its state in the band")
 
 
 ## The goal line at pitch x `x`, projected at `keystone`: Vector2(its length in px, its centre's y).

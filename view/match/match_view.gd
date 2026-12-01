@@ -11,6 +11,7 @@ extends Node2D
 ## overlay the pitch area's top corners (all created here, on the HUD layer).
 ## The pitch tilts with the sim in perspective (project()): the downhill end drawn wider and lower, the raised end narrower
 ## and higher. The node never rotates; everything in pitch space, the F1 overlay included, goes through to_screen().
+## Under it all, a full-screen background in screen space, its big flame on the raised end once the tilt is strong.
 
 const DEFAULT_SEED: int = 42
 const TICK_LENGTH: float = 1.0 / SimTime.TICK_RATE
@@ -73,6 +74,16 @@ const KEYSTONE_MAX: float = 0.10
 ## How far each end moves down, as a share of the width it gains (the raised end, losing width, moves up): the height cue,
 ## balanced against the width cue. 0.5 keeps the top touchline level.
 const KEYSTONE_LIFT: float = 0.5
+## The full-screen background, drawn 1:1 in screen space under the pitch: neutral, or with the big flame on the left or
+## right. A flame shows from BG_FLAME_ON of full tilt (drawn) and goes below BG_FLAME_OFF, so a tilt hovering between
+## them can't strobe.
+enum Background { NEUTRAL, FLAME_LEFT, FLAME_RIGHT }
+const BG_PATHS: Array[String] = [  # by Background
+	"res://assets/sprites/pitch_bg_neutral.png", "res://assets/sprites/pitch_bg_left.png",
+	"res://assets/sprites/pitch_bg_right.png",
+]
+const BG_FLAME_ON: float = 0.25
+const BG_FLAME_OFF: float = 0.15
 ## Time constant, in real seconds, of the drawn tilt chasing the sim's; it hides the 4 Hz tick steps.
 const TILT_SMOOTH_SECONDS: float = 0.15
 
@@ -113,6 +124,9 @@ var _curr_ball: Vector2
 var _goal_until_tick: int = -1
 ## The keystone drawn this frame, signed toward the downhill +x end; eases toward target_keystone().
 var _keystone: float = 0.0
+var _bg_textures: Array[Texture2D] = []
+## The background showing; follows the drawn keystone.
+var _bg: Background = Background.NEUTRAL
 var _managers: Array[ManagerData] = []
 ## The two sides' names for the HUD and banners, home first.
 var _team_names: PackedStringArray = PackedStringArray(["Home", "Away"])
@@ -139,6 +153,8 @@ func _ready() -> void:
 		_beam_textures.append(load("res://assets/sprites/grace_beam_%d.png" % i) as Texture2D)
 	_red_card_texture = load("res://assets/sprites/card_red.png") as Texture2D
 	_wretch_icon_texture = load("res://assets/sprites/wretch_icon.png") as Texture2D
+	for path in BG_PATHS:
+		_bg_textures.append(load(path) as Texture2D)
 	_origin = (PITCH_AREA - MatchSim.PITCH_SIZE * PX_PER_M) / 2.0
 	shout_bar = ShoutBar.new()
 	shout_bar.view = self
@@ -232,6 +248,7 @@ func _process(delta: float) -> void:
 		_hud.text = "%d - %d   %d'   pupils %d : %d   seed %d   %s" % [
 			sim.score[0], sim.score[1], minute, sim.pupils_on(0), sim.pupils_on(1), match_seed, state]
 	_keystone = lerpf(target_keystone(), _keystone, exp(-delta / TILT_SMOOTH_SECONDS))  # real time, any speed
+	_bg = background_for(_keystone, _bg)
 	_beam_clock = fmod(_beam_clock + delta, BEAM_FRAMES * BEAM_FRAME_SECONDS)  # real time, any speed or paused
 	if not _banners.is_empty() and sim.tick > _goal_until_tick:  # real time, any speed or paused; GOAL! goes first
 		_banner_left -= delta
@@ -252,6 +269,18 @@ func _process(delta: float) -> void:
 func target_keystone() -> float:
 	var d := sim.downhill_x()
 	return KEYSTONE_MAX * signf(d) * sqrt(absf(d))
+
+
+## The background for drawn tilt `keystone` (signed toward the downhill +x end) while `current` shows: the big flame on
+## the raised end, the left for a positive keystone, where the slope shading is dark; held between BG_FLAME_OFF and
+## BG_FLAME_ON.
+static func background_for(keystone: float, current: Background) -> Background:
+	var t := absf(keystone) / KEYSTONE_MAX
+	if t < BG_FLAME_OFF:
+		return Background.NEUTRAL
+	if t >= BG_FLAME_ON:
+		return Background.FLAME_LEFT if keystone > 0.0 else Background.FLAME_RIGHT
+	return current
 
 
 ## Pitch metres `m` to this node's pixels with the pitch tilted by `keystone` (signed toward the downhill +x end). Across
@@ -353,6 +382,7 @@ func _snapshot() -> void:
 func _draw() -> void:
 	if sim == null:
 		return
+	draw_texture(_bg_textures[_bg], Vector2.ZERO)  # screen space: the node never moves
 	var pitch := MatchSim.PITCH_SIZE
 	var corners := _projected_rect(Vector2.ZERO, pitch)
 	draw_colored_polygon(corners, GRASS_COLOR)

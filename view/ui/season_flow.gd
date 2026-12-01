@@ -6,13 +6,15 @@ extends Control
 ## and focus is released when a match starts so Space reaches the match's pause.
 ## Panoptes watches from the top of club select, the hub and the endings, at 1x (cropped on club select, never scaled),
 ## open, or shut on a sacking or a smiting; it blinks on club select and the hub. Never during a match. The frame is
-## narrower than the screen, so the strips beside it are its own outer edges, mirrored, to carry the sky across.
+## narrower than the screen; the full-width EYE_SURROUND behind it, cropped the same way, carries the sky to the edges.
 
 ## Panoptes' frames, open to shut.
 const EYE_PATHS: Array[String] = [
 	"res://assets/sprites/panoptes_eye_0.png", "res://assets/sprites/panoptes_eye_1.png",
 	"res://assets/sprites/panoptes_eye_2.png", "res://assets/sprites/panoptes_eye_3.png",
 ]
+## The sky behind Panoptes, screen-wide and as tall as its frames.
+const EYE_SURROUND_PATH: String = "res://assets/sprites/eye_surround.png"
 const EYE_OPEN: int = 0
 const EYE_SHUT: int = 3
 ## On club select only the frame's bottom EYE_CROP_HEIGHT px (pupils and the central eye) show, the lid band cropped off.
@@ -53,6 +55,7 @@ var _rows_before: Array[Dictionary] = []
 var _meters_before: Vector2
 var _squad_grid: GridContainer
 var _eye_frames: Array[Texture2D] = []
+var _eye_surround: Texture2D
 ## How this screen shows Panoptes: 0 not at all, 1 the full frame, 2 cropped to EYE_CROP_HEIGHT.
 var _eye_mode: int = 0
 ## The frame when not blinking (EYE_OPEN or EYE_SHUT), and whether this screen blinks.
@@ -67,6 +70,7 @@ func _ready() -> void:
 	_races = Season.load_races()
 	for path in EYE_PATHS:
 		_eye_frames.append(load(path) as Texture2D)
+	_eye_surround = load(EYE_SURROUND_PATH) as Texture2D
 	view.match_finished.connect(_on_match_finished)
 	view.tick_advanced.connect(func() -> void: season.observe(view.sim))
 
@@ -84,13 +88,10 @@ func _draw() -> void:
 	var frame := _eye_frames[_eye_frame()]
 	var w := float(frame.get_width())
 	var h := _eye_height(_eye_mode)  # the frame's bottom h px show: all of it, or the crop
-	var src_y := frame.get_height() - h
-	var left := (size.x - w) / 2.0
-	draw_texture_rect_region(frame, Rect2(left, 0.0, w, h), Rect2(0.0, src_y, w, h))
-	# The sky goes on past the frame: its outer `left` px each side, mirrored about the frame's edge so the texture runs
-	# on unbroken. A negative width flips the region within the rect; the rect still starts at its x.
-	draw_texture_rect_region(frame, Rect2(0.0, 0.0, -left, h), Rect2(0.0, src_y, left, h))
-	draw_texture_rect_region(frame, Rect2(left + w, 0.0, -left, h), Rect2(w - left, src_y, left, h))
+	var surround_w := float(_eye_surround.get_width())
+	draw_texture_rect_region(_eye_surround, Rect2(0.0, 0.0, surround_w, h),
+			Rect2(0.0, _eye_surround.get_height() - h, surround_w, h))
+	draw_texture_rect_region(frame, Rect2((size.x - w) / 2.0, 0.0, w, h), Rect2(0.0, frame.get_height() - h, w, h))
 
 
 ## The frame showing now: the resting one, or a step of the blink that ends each BLINK_EVERY_SECONDS (so a screen
