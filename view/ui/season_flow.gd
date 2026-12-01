@@ -6,7 +6,7 @@ extends Control
 ## and focus is released when a match starts so Space reaches the match's pause.
 ## Panoptes watches from the top of club select, the hub and the endings, at 1x (cropped on club select, never scaled),
 ## open, or shut on a sacking or a smiting; it blinks on club select and the hub. Never during a match. The frame is
-## narrower than the screen, so its outermost pixel columns are stretched out to the edges to carry the sky across.
+## narrower than the screen, so the strips beside it are its own outer edges, mirrored, to carry the sky across.
 
 ## Panoptes' frames, open to shut.
 const EYE_PATHS: Array[String] = [
@@ -87,9 +87,10 @@ func _draw() -> void:
 	var src_y := frame.get_height() - h
 	var left := (size.x - w) / 2.0
 	draw_texture_rect_region(frame, Rect2(left, 0.0, w, h), Rect2(0.0, src_y, w, h))
-	# The sky goes on past the frame: its outermost pixel columns, stretched out to the screen's edges.
-	draw_texture_rect_region(frame, Rect2(0.0, 0.0, left, h), Rect2(0.0, src_y, 1.0, h))
-	draw_texture_rect_region(frame, Rect2(left + w, 0.0, size.x - left - w, h), Rect2(w - 1.0, src_y, 1.0, h))
+	# The sky goes on past the frame: its outer `left` px each side, mirrored about the frame's edge so the texture runs
+	# on unbroken. A negative width flips the region within the rect; the rect still starts at its x.
+	draw_texture_rect_region(frame, Rect2(0.0, 0.0, -left, h), Rect2(0.0, src_y, left, h))
+	draw_texture_rect_region(frame, Rect2(left + w, 0.0, -left, h), Rect2(w - left, src_y, left, h))
 
 
 ## The frame showing now: the resting one, or a step of the blink that ends each BLINK_EVERY_SECONDS (so a screen
@@ -151,7 +152,7 @@ func _show_club_select() -> void:
 	_squad_grid = GridContainer.new()
 	_squad_grid.columns = 4
 	_squad_grid.add_theme_constant_override("h_separation", 6)
-	_squad_grid.add_theme_constant_override("v_separation", 0)
+	_squad_grid.add_theme_constant_override("v_separation", 2)  # 8 px rows of the pixel font would touch
 	_squad_grid.custom_minimum_size.x = 190.0
 	row.add_child(_squad_grid)
 	var race_col := VBoxContainer.new()
