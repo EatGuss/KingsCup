@@ -242,8 +242,10 @@ func _process(delta: float) -> void:
 	if AudioServer.is_bus_mute(MatchAudio.MASTER_BUS):
 		state += "   muted"
 	if season_mode:
-		_hud.text = "%s %d - %d %s   %d'   pupils %d : %d   %s" % [_team_names[0], sim.score[0], sim.score[1],
-			_team_names[1], minute, sim.pupils_on(0), sim.pupils_on(1), state]
+		# Scoreboard codes (ROC 1 - 0 SEL) so "paused" and "muted" fit; full names everywhere else.
+		# shortcut: a club's first three letters, unique for the eight clubs; a code field on ClubData if two ever clash.
+		_hud.text = "%s %d - %d %s   %d'   pupils %d : %d   %s" % [_team_names[0].left(3).to_upper(), sim.score[0],
+			sim.score[1], _team_names[1].left(3).to_upper(), minute, sim.pupils_on(0), sim.pupils_on(1), state]
 	else:
 		_hud.text = "%d - %d   %d'   pupils %d : %d   seed %d   %s" % [
 			sim.score[0], sim.score[1], minute, sim.pupils_on(0), sim.pupils_on(1), match_seed, state]
